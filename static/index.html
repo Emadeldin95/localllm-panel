@@ -26,7 +26,14 @@ main{padding:14px 18px;max-width:1400px;margin:0 auto}
 .h-run{height:96px}.h-main{height:380px}.h-tall{height:440px}.h-s{height:200px}
 table{border-collapse:collapse;width:100%}
 th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--bd);white-space:nowrap;vertical-align:top}
-th{position:sticky;top:0;background:var(--p2);font-weight:600;font-size:12px;color:var(--mu);z-index:1}
+th{position:sticky;top:0;background:var(--p2);font-weight:600;font-size:12px;color:var(--mu);z-index:2;box-shadow:inset 0 -1px 0 var(--bd)}
+th .sh{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:5px;font:inherit;color:inherit;padding:0 2px;margin:0 -2px;border-radius:3px}
+th .sh:hover{color:var(--tx)}
+th .sh:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+th .ar{font-style:normal;font-size:9px;min-width:9px;color:var(--ac)}
+th[aria-sort=ascending] .ar:after{content:'\25B2'}
+th[aria-sort=descending] .ar:after{content:'\25BC'}
+th[aria-sort=ascending],th[aria-sort=descending]{color:var(--tx)}
 td.wrap{white-space:normal}
 .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px}
 .tab{padding:6px 14px;border:1px solid var(--bd);border-radius:6px;background:var(--p);color:var(--mu);cursor:pointer}
@@ -88,8 +95,15 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
 <div class="sec" id="s-dl">
   <div class="panel"><h2>Download (pull)</h2>
     <div class="row"><input id="dl-name" size="34" placeholder="e.g. qwen3:14b"> <button class="pri" onclick="startPull($('dl-name').value)">Add to queue</button>
-      <span class="mu small">Downloads run one at a time. Cancelling keeps partial data; pulling again resumes.</span></div>
-    <div class="scroll h-main" id="dl-list"></div>
+      <span class="mu small">Downloads run one at a time. Cancel only stops the pull: the downloaded part is always kept, so you can resume or delete it under Leftovers.</span></div>
+    <div class="scroll h-s" id="dl-list"></div>
+  </div>
+  <div class="panel"><h2>Leftovers (partial downloads and unused blobs)</h2>
+    <div class="row"><button onclick="loadLeftovers()">Refresh</button> <button class="dan" id="lo-all" onclick="loDeleteAll()">Delete all leftovers</button>
+      <span class="small mu" id="lo-sum"></span></div>
+    <div class="small mu" id="lo-note" style="margin:4px 0"></div>
+    <div class="scroll h-s"><table><thead><tr><th>Model</th><th>Digest</th><th>Kind</th><th>Size on disk</th><th>Modified</th><th>Actions</th></tr></thead><tbody id="lo-body"></tbody></table></div>
+    <div class="small mu" style="margin-top:4px">Partial = an unfinished download (Resume continues it). Orphan = a finished blob that no installed model uses. Deleting is refused while any download runs or a partial file changed in the last 2 minutes.</div>
   </div>
 </div>
 
@@ -208,6 +222,68 @@ function guardOk(what){
   return true;
 }
 
+/* ---------- sortable table headers (TS) ---------- */
+/* TS-BEGIN */
+var TS={st:{},cfg:{},coll:(typeof Intl!=='undefined'&&Intl.Collator)?new Intl.Collator(undefined,{numeric:true,sensitivity:'base'}):null};
+function tsEmpty(v){return v==null||v===''||(typeof v==='number'&&isNaN(v));}
+function tsCmp(x,y){
+  if(typeof x==='number'&&typeof y==='number')return x<y?-1:(x>y?1:0);
+  x=String(x);y=String(y);
+  if(TS.coll)return TS.coll.compare(x,y);
+  x=x.toLowerCase();y=y.toLowerCase();return x<y?-1:(x>y?1:0);
+}
+function tsDate(s){if(s==null||s==='')return null;var t=Date.parse(String(s).replace(' ','T'));return isNaN(t)?null:t;}
+function tsFitRank(f){var r={fits:0,tight:1,spills:2}[f&&f.level];return r==null?null:r;}
+function tsNum(s){if(s==null||s==='')return null;var v=parseFloat(s);return isNaN(v)?null:v;}
+/* rows -> [{r:row,i:originalIndex}] in the table's current order (default order when no sort is set). Empty values last both ways, stable. */
+function tsOrder(key,rows){
+  var cfg=TS.cfg[key],st=TS.st[key],out=rows.map(function(r,i){return {r:r,i:i,v:null};});
+  if(!st||!cfg||!cfg.cols[st.c])return out;
+  var f=cfg.cols[st.c],sg=st.d==='desc'?-1:1;
+  out.forEach(function(o){var v=f(o.r);o.v=tsEmpty(v)?null:v;});
+  out.sort(function(a,b){
+    if(a.v==null&&b.v==null)return a.i-b.i;if(a.v==null)return 1;if(b.v==null)return -1;
+    var c=tsCmp(a.v,b.v);return c?c*sg:a.i-b.i;
+  });
+  return out;
+}
+function tsCells(tbodyId){var t=$(tbodyId);while(t&&t.tagName!=='TABLE')t=t.parentNode;return t.tHead.rows[0].cells;}
+function tsBuildHead(tbodyId,flags,onclick){
+  var th=tsCells(tbodyId);
+  flags.forEach(function(on,i){
+    if(!on||!th[i])return;
+    var lab=th[i].textContent,b=document.createElement('button'),sp=document.createElement('span'),ar=document.createElement('i');
+    b.type='button';b.className='sh';b.title='Sort by '+lab;sp.textContent=lab;ar.className='ar';b.appendChild(sp);b.appendChild(ar);
+    b.onclick=function(){onclick(i);};
+    th[i].textContent='';th[i].appendChild(b);th[i].setAttribute('aria-sort','none');
+  });
+}
+function tsMarkCells(tbodyId,flags,dirOf){
+  var th=tsCells(tbodyId);
+  flags.forEach(function(on,i){if(!on||!th[i])return;var d=dirOf(i);th[i].setAttribute('aria-sort',d==='asc'?'ascending':(d==='desc'?'descending':'none'));});
+}
+function tsMark(key){
+  var cfg=TS.cfg[key],st=TS.st[key];
+  tsMarkCells(cfg.body,cfg.cols.map(function(c){return !!c;}),function(i){return st&&st.c===i?st.d:null;});
+}
+function tsSave(){try{localStorage.setItem('ollama_panel_sort',JSON.stringify(TS.st));}catch(e){}}
+function tsClick(key,ci){
+  var st=TS.st[key];
+  if(!st||st.c!==ci)TS.st[key]={c:ci,d:'asc'};else if(st.d==='asc')TS.st[key]={c:ci,d:'desc'};else delete TS.st[key];
+  tsSave();tsMark(key);TS.cfg[key].render();
+}
+/* cols: one value-getter per header cell (null = not sortable); render redraws the table body */
+function tsInit(key,tbodyId,cols,render){
+  TS.cfg[key]={cols:cols,body:tbodyId,render:render};
+  try{var j=JSON.parse(localStorage.getItem('ollama_panel_sort')||'{}'),s=j&&j[key];
+    if(s&&cols[s.c]&&(s.d==='asc'||s.d==='desc'))TS.st[key]={c:s.c,d:s.d};}catch(e){}
+  tsBuildHead(tbodyId,cols.map(function(c){return !!c;}),function(i){tsClick(key,i);});
+  tsMark(key);
+}
+/* replace a tbody without losing the scroll position of its panel */
+function setBody(id,html){var b=$(id),sc=b.parentNode.parentNode,t=sc.scrollTop,l=sc.scrollLeft;b.innerHTML=html;sc.scrollTop=t;sc.scrollLeft=l;}
+/* TS-END */
+
 /* ---------- tabs ---------- */
 function initTabs(){
   var h='';TABS.forEach(function(t){h+='<div class="tab" id="t-'+t[0]+'" onclick="showTab(\''+t[0]+'\')">'+t[1]+'</div>';});
@@ -224,7 +300,7 @@ function showTab(k){
   if(k==='chat'){fillSelects();chMode();}
   if(k==='sch')loadSched();
   if(k==='act')loadActivity();
-  if(k==='dl')renderDownloads();
+  if(k==='dl'){renderDownloads();loadLeftovers();}
   if(k==='mk'&&!MK.loaded)mkLoad();
 }
 
@@ -235,6 +311,16 @@ function poll(){
   });
 }
 var lastDlKey='';
+function runExp(m){if(!m.expires_at)return null;var t=Date.parse(m.expires_at);return isNaN(t)?null:(t-Date.now())/1000;}
+function renderRunning(){
+  var h='',rows=tsOrder('run',(ST&&ST.running)||[]);
+  rows.forEach(function(o){var m=o.r;
+    var p=m.gpu_pct,cls=p===100?'green':(p>=50?'warn':'red'),exp='-',d=runExp(m);
+    if(d!=null)exp=d>3e8?'never':(d>0?dur(d):'expiring');
+    h+='<tr><td>'+esc(m.name)+'</td><td>'+gb(m.size)+'</td><td><span class="bar '+cls+'"><i style="width:'+(p||0)+'%"></i></span> '+(p==null?'-':p+'% GPU / '+(100-p).toFixed(1)+'% CPU')+(p!=null&&p<100?' <span class="badge b-spills">not fully on GPU</span>':'')+'</td><td>'+(m.context_length||'-')+'</td><td>'+exp+'</td><td><button onclick="unloadModel(\''+esc(m.name)+'\')">Unload</button></td></tr>';
+  });
+  setBody('run-body',h||'<tr><td colspan="6" class="mu">No model loaded.</td></tr>');
+}
 function renderStatus(){
   var s=ST,up=s.ollama&&s.ollama.up;
   $('h-state').textContent=up?'Ollama up':'Ollama down';$('h-state').className='pill '+(up?'ok':'bad');
@@ -248,16 +334,10 @@ function renderStatus(){
   if(gp&&gp.available){var x=gp.gpus[0],pct=100*x.mem_used_mib/x.mem_total_mib;
     $('h-gpu').innerHTML='GPU '+esc(x.name)+': <span class="bar '+(pct>90?'red':pct>75?'warn':'')+'"><i style="width:'+pct.toFixed(0)+'%"></i></span> '+(x.mem_used_mib/1024).toFixed(1)+'/'+(x.mem_total_mib/1024).toFixed(1)+' GiB, '+x.util_pct+'% util, '+x.temp_c+' C';
   } else $('h-gpu').innerHTML='<span class="mu">GPU: '+esc((gp&&gp.error)||'n/a')+'</span>';
-  var h='';
-  s.running.forEach(function(m){
-    var p=m.gpu_pct,cls=p===100?'green':(p>=50?'warn':'red'),exp='-';
-    if(m.expires_at){var t=Date.parse(m.expires_at);if(!isNaN(t)){var d=(t-Date.now())/1000;exp=d>3e8?'never':(d>0?dur(d):'expiring');}}
-    h+='<tr><td>'+esc(m.name)+'</td><td>'+gb(m.size)+'</td><td><span class="bar '+cls+'"><i style="width:'+(p||0)+'%"></i></span> '+(p==null?'-':p+'% GPU / '+(100-p).toFixed(1)+'% CPU')+(p!=null&&p<100?' <span class="badge b-spills">not fully on GPU</span>':'')+'</td><td>'+(m.context_length||'-')+'</td><td>'+exp+'</td><td><button onclick="unloadModel(\''+esc(m.name)+'\')">Unload</button></td></tr>';
-  });
-  $('run-body').innerHTML=h||'<tr><td colspan="6" class="mu">No model loaded.</td></tr>';
+  renderRunning();
   var dk=JSON.stringify(s.downloads.map(function(j){return [j.id,j.status];}));
   if($('s-dl').className.indexOf('on')>=0)renderDownloads();
-  if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if(done&&$('s-models').className.indexOf('on')>=0)loadModels();}
+  if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if($('s-dl').className.indexOf('on')>=0)loadLeftovers();if(done&&$('s-models').className.indexOf('on')>=0)loadModels();}
   if(document.activeElement!==$('ka'))$('ka').value=s.settings.keep_alive;
   if(Date.now()-diskT>20000){diskT=Date.now();api('disk').then(function(d){$('h-disk').innerHTML='Models '+bytes(d.models_bytes)+' | free '+bytes(d.free_bytes)+' of '+bytes(d.total_bytes);}).catch(function(){});}
 }
@@ -268,12 +348,12 @@ function loadModels(){
 }
 function renderModels(){
   var h='';
-  MODELS.forEach(function(m){
+  tsOrder('mod',MODELS).forEach(function(o){var m=o.r;
     var n=esc(m.name);
     h+='<tr><td>'+n+(m.preset_of?' <span class="cap">preset of '+esc(m.preset_of)+'</span>':'')+'</td><td>'+esc(m.family||'-')+'</td><td>'+esc(m.parameter_size||'-')+'</td><td>'+esc(m.quantization||'-')+'</td><td>'+gb(m.size)+'</td><td>'+esc((m.modified_at||'').slice(0,16).replace('T',' '))+'</td><td>'+(m.context_length||'-')+'</td><td>'+fitsBadge(m.fits)+'</td><td>'
      +'<button onclick="loadModel(\''+n+'\')">Load</button> <button onclick="unloadModel(\''+n+'\')">Unload</button> <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
   });
-  $('mod-body').innerHTML=h||'<tr><td colspan="9" class="mu">No models installed.</td></tr>';
+  setBody('mod-body',h||'<tr><td colspan="9" class="mu">No models installed.</td></tr>');
 }
 function loadModel(n){
   if(!guardOk('Loading '+n))return;
@@ -302,17 +382,47 @@ function startPull(name){
   if(!guardOk('Pulling '+name+' (disk and network heavy, GPU unaffected, but check anyway)'))return;
   post('pull',{model:name}).then(function(){toast('queued '+name);$('dl-name').value='';showTab('dl');poll();}).catch(function(e){toast(e.message,1);});
 }
-function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelling');poll();}).catch(function(e){toast(e.message,1);});}
+function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelled - the downloaded part is kept (see Leftovers)');poll();setTimeout(loadLeftovers,1500);}).catch(function(e){toast(e.message,1);});}
 function renderDownloads(){
   var d=(ST&&ST.downloads)||[],h='';
   d.slice().reverse().forEach(function(j){
     var pct=j.total?Math.min(100,100*j.completed/j.total):0,active=j.status==='running'||j.status==='queued';
     h+='<div style="padding:8px 10px;border-bottom:1px solid var(--bd)"><div class="row" style="margin:0"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+j.status+'</span>'
-     +(active?'<button class="dan" onclick="cancelPull('+j.id+')">Cancel</button>':'')+'</div>'
+     +(active?'<button class="dan" onclick="cancelPull('+j.id+')" title="Cancel - the downloaded part is kept; resume or delete it under Leftovers">'+(j.status==='queued'?'Cancel (remove from queue)':'Cancel')+'</button> <span class="small mu">the downloaded part is kept</span>':'')+'</div>'
      +'<div class="bar '+(j.status==='done'?'green':'')+'" style="width:100%;margin:5px 0"><i style="width:'+pct.toFixed(1)+'%"></i></div>'
      +'<div class="small mu">'+esc(j.message)+(j.total?' | '+bytes(j.completed)+' / '+bytes(j.total)+' ('+pct.toFixed(1)+'%) over '+j.layers+' layers':'')+(j.speed_bps?' | '+bytes(j.speed_bps)+'/s | ETA '+dur(j.eta_s):'')+'</div></div>';
   });
   $('dl-list').innerHTML=h||'<div class="mu" style="padding:10px">No downloads yet.</div>';
+}
+
+/* ---------- leftovers ---------- */
+var LO={items:[],blocked:null,loaded:false};
+function loadLeftovers(){
+  return api('leftovers').then(function(r){LO=r;LO.loaded=true;renderLeftovers();}).catch(function(e){$('lo-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+}
+function loMsg(r){return r.message+(r.skipped&&r.skipped.length?'; skipped: '+r.skipped.join(', '):'')+(r.failed&&r.failed.length?'; failed: '+r.failed.join(', '):'');}
+function renderLeftovers(){
+  var h='',n=LO.items.length;
+  $('lo-sum').textContent=n?(n+' item(s), '+bytes(LO.total_bytes)+' on disk'):'';
+  $('lo-all').disabled=!n;
+  $('lo-note').textContent=LO.blocked?('Deleting is blocked: '+LO.blocked):(LO.blobs_dir_found===false?'No blobs folder found in the models directory.':'');
+  tsOrder('lo',LO.items||[]).forEach(function(o){var it=o.r;
+    h+='<tr><td>'+(it.model?esc(it.models.join(', ')):'<span class="mu">unknown (not from this panel)</span>')+'</td><td title="'+esc(it.digest)+'">'+esc(it.short)+'</td><td><span class="cap">'+it.kind+'</span></td><td>'+bytes(it.size)+'</td><td>'+esc(it.mtime)+'</td><td>'
+     +(it.kind==='partial'?'<button '+(it.resumable?'':'disabled title="Unknown model name: type it under Download to resume" ')+'onclick="loResume(\''+it.id+'\')">Resume</button> ':'')
+     +'<button class="dan" onclick="loDelete(\''+it.id+'\')">Delete</button></td></tr>';
+  });
+  setBody('lo-body',h||'<tr><td colspan="6" class="mu">No leftovers.</td></tr>');
+}
+function loResume(id){post('leftover_resume',{id:id}).then(function(r){toast('queued '+r.model+' (continues from the partial)');poll();}).catch(function(e){toast(e.message,1);});}
+function loDelete(id){
+  var it=LO.items.filter(function(x){return x.id===id;})[0];if(!it)return;
+  if(!confirm('Delete this '+it.kind+' ('+it.short+', '+(it.model||'unknown model')+')?\nThis frees '+bytes(it.size)+' and cannot be undone.'))return;
+  post('leftover_delete',{id:id,confirm:true}).then(function(r){toast(loMsg(r));loadLeftovers();poll();}).catch(function(e){toast(e.message,1);loadLeftovers();});
+}
+function loDeleteAll(){
+  if(!LO.items.length)return;
+  if(!confirm('Delete ALL '+LO.items.length+' leftovers?\nThis frees '+bytes(LO.total_bytes)+' and cannot be undone.'))return;
+  post('leftover_delete',{all:true,confirm:true}).then(function(r){toast(loMsg(r));loadLeftovers();poll();}).catch(function(e){toast(e.message,1);loadLeftovers();});
 }
 
 /* ---------- marketplace ---------- */
@@ -333,7 +443,7 @@ function mkRestore(){try{var j=JSON.parse(localStorage.getItem('ollama_panel_mk'
   if(!MK_DEF_DIR[MK.st.sort])MK.st.sort='popular';if(MK.st.dir!=='asc'&&MK.st.dir!=='desc')MK.st.dir='asc';}
 function mkUI(){
   $('mk-q').value=MK.st.q;$('mk-sort').value=MK.st.sort;$('mk-fit').checked=!!MK.st.fit;$('mk-inst').value=MK.st.inst;
-  $('mk-dir').textContent=MK.st.dir==='asc'?'asc':'desc';
+  $('mk-dir').textContent=MK.st.dir==='asc'?'asc':'desc';mkHdrMark();
   Array.prototype.forEach.call(document.querySelectorAll('#mk-bk [data-b]'),function(e){e.classList.toggle('on',MK.st.bk.indexOf(e.dataset.b)>=0);});
   Array.prototype.forEach.call(document.querySelectorAll('#mk-chips [data-c]'),function(e){e.classList.toggle('on',MK.st.caps.indexOf(e.dataset.c)>=0);});
 }
@@ -416,15 +526,19 @@ function mkSearch(){
   }).catch(function(e){mkNote(esc(e.message));});
 }
 function mkTags(name){
-  $('mk-tag-title').textContent='Tags: '+name;$('tg-body').innerHTML='<tr><td colspan="6" class="mu">loading...</td></tr>';
+  $('mk-tag-title').textContent='Tags: '+name;TAGS=[];$('tg-body').innerHTML='<tr><td colspan="6" class="mu">loading...</td></tr>';
   api('tags?name='+encodeURIComponent(name)).then(function(r){
     var l=$('mk-tag-link');l.href=r.url;l.textContent='open on ollama.com';
     if(!r.ok){$('tg-body').innerHTML='<tr><td colspan="6" class="wrap" style="color:var(--er)">'+esc(r.message)+' <a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open in browser</a></td></tr>';return;}
-    var h='';r.tags.forEach(function(t){
+    TAGS=r.tags||[];renderTags();
+  }).catch(function(e){$('tg-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+}
+var TAGS=[];
+function renderTags(){
+    var h='';tsOrder('tg',TAGS).forEach(function(o){var t=o.r;
       h+='<tr><td>'+esc(t.name)+'</td><td>'+esc(t.size||'-')+'</td><td>'+esc(t.context||'-')+'</td><td>'+esc(t.input||'-')+'</td><td>'+fitsBadge(t.fits)+'</td><td><button onclick="startPull(\''+esc(t.name)+'\')">Download</button></td></tr>';
     });
-    $('tg-body').innerHTML=h;
-  }).catch(function(e){$('tg-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+    setBody('tg-body',h);
 }
 
 /* ---------- presets ---------- */
@@ -436,10 +550,13 @@ function fillSelects(){
 }
 function loadPresets(){
   if(!MODELS.length)loadModels();
-  api('presets').then(function(r){PRESETS=r.presets||{};var h='';
-    Object.keys(PRESETS).forEach(function(k){var p=PRESETS[k];
-      h+='<tr><td>'+esc(k)+'</td><td>'+esc(p.base)+'</td><td>'+esc(JSON.stringify(p.parameters))+(p.system?' + system prompt':'')+'</td><td>'+esc(p.created)+'</td><td><button class="dan" onclick="delPreset(\''+esc(k)+'\')">Delete</button></td></tr>';});
-    $('pr-body').innerHTML=h||'<tr><td colspan="5" class="mu">No presets recorded.</td></tr>';});
+  api('presets').then(function(r){PRESETS=r.presets||{};renderPresets();});
+}
+function renderPresets(){
+  var h='',rows=Object.keys(PRESETS).map(function(k){return {k:k,p:PRESETS[k]};});
+  tsOrder('pr',rows).forEach(function(o){var k=o.r.k,p=o.r.p;
+    h+='<tr><td>'+esc(k)+'</td><td>'+esc(p.base)+'</td><td>'+esc(JSON.stringify(p.parameters))+(p.system?' + system prompt':'')+'</td><td>'+esc(p.created)+'</td><td><button class="dan" onclick="delPreset(\''+esc(k)+'\')">Delete</button></td></tr>';});
+  setBody('pr-body',h||'<tr><td colspan="5" class="mu">No presets recorded.</td></tr>');
 }
 function createPreset(){
   var b={name:$('pr-name').value.trim(),base:$('pr-base').value,system:$('pr-sys').value,parameters:{num_ctx:$('pr-ctx').value,temperature:$('pr-temp').value,top_p:$('pr-topp').value,num_predict:$('pr-np').value}};
@@ -507,15 +624,44 @@ function renderUsage(){
 
 /* ---------- schedules ---------- */
 function loadSched(){api('schedules').then(function(r){SCHED=r.schedules;renderSched();});}
-function renderSched(){var h='';SCHED.forEach(function(s,i){
+function renderSched(){var h='';tsOrder('sc',SCHED).forEach(function(o){var s=o.r,i=o.i;
   h+='<tr><td><input value="'+esc(s.name)+'" onchange="SCHED['+i+'].name=this.value"></td><td><input size="4" value="'+s.minute+'" onchange="SCHED['+i+'].minute=this.value"></td><td><input size="4" value="'+s.window_min+'" onchange="SCHED['+i+'].window_min=this.value"></td><td><button class="dan" onclick="SCHED.splice('+i+',1);renderSched()">Remove</button></td></tr>';});
-  $('sc-body').innerHTML=h||'<tr><td colspan="4" class="mu">No schedules.</td></tr>';}
+  setBody('sc-body',h||'<tr><td colspan="4" class="mu">No schedules.</td></tr>');}
 function scAdd(){SCHED.push({name:'App',minute:0,window_min:10});renderSched();}
 function scSave(){post('schedules',{schedules:SCHED}).then(function(r){SCHED=r.schedules;renderSched();toast('saved');poll();}).catch(function(e){toast(e.message,1);});}
 
 /* ---------- activity ---------- */
-function loadActivity(){api('activity').then(function(r){var h='';r.activity.forEach(function(a){h+='<tr><td>'+esc(a.time)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.model)+'</td><td class="wrap">'+esc(a.result)+'</td></tr>';});
-  $('ac-body').innerHTML=h||'<tr><td colspan="4" class="mu">Nothing yet.</td></tr>';});}
+var ACT=[];
+function loadActivity(){api('activity').then(function(r){ACT=r.activity||[];renderActivity();});}
+function renderActivity(){var h='';tsOrder('ac',ACT).forEach(function(o){var a=o.r;h+='<tr><td>'+esc(a.time)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.model)+'</td><td class="wrap">'+esc(a.result)+'</td></tr>';});
+  setBody('ac-body',h||'<tr><td colspan="4" class="mu">Nothing yet.</td></tr>');}
+
+/* ---------- table sort setup ---------- */
+tsInit('run','run-body',[function(m){return m.name;},function(m){return m.size;},function(m){return m.gpu_pct;},function(m){return m.context_length;},runExp,null],renderRunning);
+tsInit('mod','mod-body',[function(m){return m.name;},function(m){return m.family;},function(m){var p=mkParams(m.parameter_size||'');return p==null?m.parameter_size:p;},function(m){return m.quantization;},function(m){return m.size;},function(m){return tsDate(m.modified_at);},function(m){return m.context_length;},function(m){return tsFitRank(m.fits);},null],renderModels);
+tsInit('tg','tg-body',[function(t){return t.name;},function(t){return t.size_bytes;},function(t){return mkNum(t.context);},function(t){return t.input;},function(t){return tsFitRank(t.fits);},null],renderTags);
+tsInit('pr','pr-body',[function(o){return o.k;},function(o){return o.p.base;},function(o){return JSON.stringify(o.p.parameters||{});},function(o){return tsDate(o.p.created);},null],renderPresets);
+tsInit('sc','sc-body',[function(s){return s.name;},function(s){return tsNum(s.minute);},function(s){return tsNum(s.window_min);},null],renderSched);
+tsInit('lo','lo-body',[function(i){return i.model||'';},function(i){return i.digest;},function(i){return i.kind;},function(i){return i.size;},function(i){return tsDate(i.mtime);},null],renderLeftovers);
+tsInit('ac','ac-body',[function(a){return tsDate(a.time);},function(a){return a.action;},function(a){return a.model;},function(a){return a.result;}],renderActivity);
+
+/* marketplace: header sort and the Sort select / direction button share MK.st.sort + MK.st.dir */
+var MK_COLS=['name',null,'pulls','small','updated'];
+function mkHdrDir(ci){
+  var k=MK_COLS[ci],s=MK.st.sort;
+  if(!(s===k||(k==='small'&&s==='large')))return null;
+  var d=MK.st.dir;if(k==='updated')d=d==='asc'?'desc':'asc'; /* updated: header asc = oldest first = age descending */
+  return d;
+}
+function mkHdrMark(){tsMarkCells('mk-body',MK_COLS.map(function(c){return !!c;}),mkHdrDir);}
+function mkHdrClick(ci){
+  var k=MK_COLS[ci],d=mkHdrDir(ci),inv=k==='updated';
+  if(d===null){MK.st.sort=k;MK.st.dir=inv?'desc':'asc';}
+  else if(d==='asc'){MK.st.dir=MK.st.dir==='asc'?'desc':'asc';}
+  else{MK.st.sort='popular';MK.st.dir=MK_DEF_DIR.popular;}
+  mkUI();mkSort();mkSave();
+}
+tsBuildHead('mk-body',MK_COLS.map(function(c){return !!c;}),mkHdrClick);mkHdrMark();
 
 initTabs();poll();loadModels();
 setInterval(poll,3000);
