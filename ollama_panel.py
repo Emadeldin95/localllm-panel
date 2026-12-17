@@ -1,0 +1,1116 @@
+#!/usr/bin/env python
+"""Ollama Panel - a local web control panel for Ollama.
+
+Standard library only. Binds 127.0.0.1. See README.md.
+
+    python ollama_panel.py [--port 8788] [--ollama http://127.0.0.1:11434] [--no-browser]
+"""
+import argparse
+import collections
+import datetime
+import html as htmllib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(HERE, "data")
+STATIC_DIR = os.path.join(HERE, "static")
+USER_AGENT = "ollama-panel/0.1"
+MARKET_TTL = 30 * 60
+KV_GIB = 1.5  # extra memory assumed for ~8k context (KV cache + buffers), in GiB
+
+CFG = {"ollama": "http://127.0.0.1:11434", "port": 8788}
+
+# Ollama is local: never go through a system proxy for it.
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class OllamaDown(Exception):
+    pass
+
+
+class PanelError(Exception):
+    def __init__(self, msg, status=400):
+        Exception.__init__(self, msg)
+        self.status = status
+
+
+# --------------------------------------------------------------------------
+# small persistence helpers
+# --------------------------------------------------------------------------
+_file_lock = threading.RLock()
+
+
+def _path(name):
+    return os.path.join(DATA_DIR, name)
+
+
+def load_json(name, default):
+    try:
+        with _file_lock, open(_path(name), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(name, obj):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = _path(name + ".tmp")
+    with _file_lock:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=2)
+        os.replace(tmp, _path(name))
+
+
+DEFAULT_SETTINGS = {"keep_alive": "5m"}
+DEFAULT_SCHEDULES = [{"name": "ATLAS", "minute": 5, "window_min": 10}]
+
+
+def get_settings():
+    s = dict(DEFAULT_SETTINGS)
+    s.update(load_json("settings.json", {}) or {})
+    return s
+
+
+def get_schedules():
+    s = load_json("schedules.json", None)
+    if not isinstance(s, list):
+        s = [dict(x) for x in DEFAULT_SCHEDULES]
+        save_json("schedules.json", s)
+    return s
+
+
+# --------------------------------------------------------------------------
+# activity log
+# --------------------------------------------------------------------------
+ACTIVITY = collections.deque(maxlen=100)
+_act_lock = threading.Lock()
+
+
+def log_activity(action, model, result):
+    rec = {
+        "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "action": action,
+        "model": model or "",
+        "result": str(result)[:300],
+    }
+    with _act_lock:
+        ACTIVITY.append(rec)
+        try:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            with open(_path("activity.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec) + "\n")
+        except OSError:
+            pass
+
+
+def load_activity():
+    try:
+        with open(_path("activity.jsonl"), "r", encoding="utf-8") as f:
+            lines = f.readlines()[-100:]
+        for ln in lines:
+            try:
+                ACTIVITY.append(json.loads(ln))
+            except ValueError:
+                pass
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------------
+# Ollama client
+# --------------------------------------------------------------------------
+def _parse(raw):
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw.decode("utf-8", "replace"))
+    except ValueError:
+        return {"raw": raw.decode("utf-8", "replace")[:500]}
+
+
+def oll(method, path, body=None, timeout=30):
+    """Call Ollama. Returns (status, obj). Raises OllamaDown if unreachable."""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(CFG["ollama"] + path, data=data, method=method, headers=headers)
+    try:
+        with _LOCAL_OPENER.open(req, timeout=timeout) as r:
+            return r.status, _parse(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, _parse(e.read())
+    except (urllib.error.URLError, OSError) as e:
+        raise OllamaDown(str(e))
+
+
+def oll_ok(method, path, body=None, timeout=30):
+    st, obj = oll(method, path, body, timeout)
+    if st >= 400:
+        msg = obj.get("error") if isinstance(obj, dict) else None
+        if st == 404 and not msg:
+            msg = "endpoint not found (old Ollama server?)"
+        raise PanelError("Ollama %s: %s" % (st, msg or obj), 502 if st >= 500 else st)
+    return obj
+
+
+def oll_stream(path, body, timeout=300):
+    """Open a streaming POST; returns the response object (iterate lines)."""
+    req = urllib.request.Request(
+        CFG["ollama"] + path,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        return _LOCAL_OPENER.open(req, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        obj = _parse(e.read())
+        raise PanelError("Ollama %s: %s" % (e.code, obj.get("error", obj) if isinstance(obj, dict) else obj), e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise OllamaDown(str(e))
+
+
+def models_dir():
+    env = os.environ.get("OLLAMA_MODELS")
+    if env:
+        return env
+    return os.path.join(os.path.expanduser("~"), ".ollama", "models")
+
+
+# --------------------------------------------------------------------------
+# GPU / disk
+# --------------------------------------------------------------------------
+_gpu_cache = {"t": 0, "v": None}
+
+
+def gpu_info():
+    now = time.time()
+    if _gpu_cache["v"] is not None and now - _gpu_cache["t"] < 2:
+        return _gpu_cache["v"]
+    out = {"available": False, "gpus": [], "error": None}
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        out["error"] = "nvidia-smi not found"
+    else:
+        try:
+            r = subprocess.run(
+                [exe, "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu",
+                 "--format=csv,noheader,nounits"],
+                capture_output=True, text=True, timeout=6)
+            if r.returncode != 0:
+                out["error"] = (r.stderr or r.stdout or "nvidia-smi failed").strip()[:200]
+            else:
+                for ln in r.stdout.strip().splitlines():
+                    p = [x.strip() for x in ln.split(",")]
+                    if len(p) < 5:
+                        continue
+
+                    def num(x):
+                        try:
+                            return float(x)
+                        except ValueError:
+                            return None
+                    out["gpus"].append({
+                        "name": p[0], "mem_used_mib": num(p[1]), "mem_total_mib": num(p[2]),
+                        "util_pct": num(p[3]), "temp_c": num(p[4])})
+                out["available"] = bool(out["gpus"])
+        except (OSError, subprocess.SubprocessError) as e:
+            out["error"] = str(e)[:200]
+    _gpu_cache["t"] = now
+    _gpu_cache["v"] = out
+    return out
+
+
+def vram_total_bytes():
+    g = gpu_info()
+    if g["available"]:
+        tot = max((x["mem_total_mib"] or 0) for x in g["gpus"])
+        if tot:
+            return tot * 1024 * 1024
+    return None
+
+
+def fits_gpu(size_bytes):
+    """Estimate: weights + ~1.5 GiB (8k ctx) against total VRAM."""
+    vram = vram_total_bytes()
+    if not size_bytes or not vram:
+        return {"level": "unknown", "need_gib": None}
+    need = size_bytes + KV_GIB * 1024 ** 3
+    ratio = need / float(vram)
+    level = "fits" if ratio <= 0.9 else ("tight" if ratio <= 1.0 else "spills")
+    return {"level": level, "need_gib": round(need / 1024 ** 3, 1),
+            "vram_gib": round(vram / 1024 ** 3, 1)}
+
+
+def disk_info(models_total):
+    d = models_dir()
+    probe = d
+    while probe and not os.path.exists(probe):
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    info = {"models_dir": d, "models_bytes": models_total, "free_bytes": None, "total_bytes": None}
+    try:
+        u = shutil.disk_usage(probe or ".")
+        info["free_bytes"] = u.free
+        info["total_bytes"] = u.total
+    except OSError as e:
+        info["error"] = str(e)
+    return info
+
+
+# --------------------------------------------------------------------------
+# marketplace (ollama.com scraping) - defensive, cached
+# --------------------------------------------------------------------------
+_market_cache = {}
+_market_lock = threading.Lock()
+
+
+def fetch_page(url):
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def cached(key, fn):
+    with _market_lock:
+        hit = _market_cache.get(key)
+        if hit and time.time() - hit[0] < MARKET_TTL:
+            return dict(hit[1], cached=True)
+    val = fn()
+    with _market_lock:
+        _market_cache[key] = (time.time(), val)
+    return dict(val, cached=False)
+
+
+def _txt(s):
+    s = re.sub(r"<[^>]+>", " ", s or "")
+    s = htmllib.unescape(s).replace("\xa0", " ")
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_search(page):
+    results = []
+    # Current layout: <li> blocks holding <a href="/library/NAME"> with an h2 title.
+    for m in re.finditer(r"<li\b[^>]*>(.*?)</li>", page, re.S):
+        blk = m.group(1)
+        h = re.search(r'<a\s+href="/((?:library/)?[^"/]+(?:/[^"/]+)?)"', blk)
+        if not h or "<h2" not in blk and "x-test-search-response-title" not in blk:
+            continue
+        path = h.group(1)
+        name = path[len("library/"):] if path.startswith("library/") else path
+        desc = re.search(r"<p[^>]*(?:line-clamp|max-w-lg|text-neutral-800)[^>]*>(.*?)</p>", blk, re.S)
+        caps = [_txt(x) for x in re.findall(
+            r'class="[^"]*(?:bg-indigo-50|x-test-capability)[^"]*"[^>]*>(.*?)</span>', blk, re.S)]
+        caps += [_txt(x) for x in re.findall(r'x-test-capability[^>]*>(.*?)</span>', blk, re.S)]
+        sizes = [_txt(x) for x in re.findall(
+            r'class="[^"]*(?:bg-\[#ddf4ff\]|x-test-size)[^"]*"[^>]*>(.*?)</span>', blk, re.S)]
+        sizes += [_txt(x) for x in re.findall(r'x-test-size[^>]*>(.*?)</span>', blk, re.S)]
+        pulls = re.search(r'title="([\d,]+) downloads"', blk)
+        pulls_short = None
+        if pulls:
+            pulls_short = None
+            pm = re.search(r'title="[\d,]+ downloads".*?<span\s*>([^<]+)</span>', blk, re.S)
+            pulls_short = _txt(pm.group(1)) if pm else pulls.group(1)
+        else:
+            pm = re.search(r"x-test-pull-count[^>]*>(.*?)</span>", blk, re.S)
+            pulls_short = _txt(pm.group(1)) if pm else None
+        if not pulls_short:  # library page layout: <span >121.9M</span> ... Pulls
+            pm = re.search(r"<span\s*>\s*([\d.,]+\s*[KMB]?)\s*</span>\s*<span[^>]*>(?:&nbsp;|\s)*Pulls", blk, re.S)
+            pulls_short = _txt(pm.group(1)) if pm else None
+        upd = re.search(r'title="(Updated [^"]+)"', blk)
+        upd_txt = upd.group(1) if upd else None
+        if not upd_txt:
+            um = re.search(r"x-test-updated[^>]*>(.*?)</span>", blk, re.S)
+            upd_txt = _txt(um.group(1)) if um else None
+        if not upd_txt:  # library page layout: Updated&nbsp;</span><span >2 years ago</span>
+            um = re.search(r"Updated(?:&nbsp;|\s)*</span>\s*<span[^>]*>([^<]+)</span>", blk, re.S)
+            upd_txt = "Updated " + _txt(um.group(1)) if um else None
+        tagcount = re.search(r"(\d+)\s+tags?\b", _txt(blk), re.I)
+        seen = set()
+        caps = [c for c in caps if c and not (c in seen or seen.add(c))]
+        sizes = [c for c in sizes if c]
+        results.append({
+            "name": name,
+            "description": _txt(desc.group(1)) if desc else "",
+            "capabilities": caps,
+            "pulls": pulls_short,
+            "sizes": sizes,
+            "tag_count": int(tagcount.group(1)) if tagcount else None,
+            "updated": upd_txt,
+        })
+    return results
+
+
+def search_market(q):
+    q = (q or "").strip()
+    url = "https://ollama.com/search?q=" + urllib.parse.quote(q)
+
+    def go():
+        try:
+            page = fetch_page(url)
+        except (urllib.error.URLError, OSError) as e:
+            return {"ok": False, "url": url, "message": "Could not fetch ollama.com: %s" % e, "results": []}
+        res = parse_search(page)
+        if res:
+            return {"ok": True, "url": url, "results": res}
+        if re.search(r'data-result-count="0"', page) or "No models found" in page:
+            return {"ok": True, "url": url, "results": [], "message": "No models matched."}
+        return {"ok": False, "url": url, "results": [],
+                "message": "Could not parse the ollama.com search page (its layout may have changed). "
+                           "Open it in the browser instead."}
+    return cached("search:" + q.lower(), go)
+
+
+def market_library(sort):
+    """Full ollama.com library list (one page, ~280 models), sort = popular | newest."""
+    if sort not in ("popular", "newest"):
+        raise ValueError("sort must be popular or newest")
+    url = "https://ollama.com/library?sort=" + sort
+
+    def go():
+        try:
+            page = fetch_page(url)
+        except (urllib.error.URLError, OSError) as e:
+            return {"ok": False, "url": url, "message": "Could not fetch ollama.com: %s" % e, "results": []}
+        res = parse_search(page)
+        if res:
+            return {"ok": True, "url": url, "results": res}
+        return {"ok": False, "url": url, "results": [],
+                "message": "Could not parse the ollama.com search page (its layout may have changed). "
+                           "Open it in the browser instead."}
+    return cached("library:" + sort, go)
+
+
+def parse_size_bytes(txt):
+    m = re.match(r"\s*([\d.]+)\s*(GB|MB|TB|KB|B)\b", txt or "", re.I)
+    if not m:
+        return None
+    mult = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2).upper()]
+    return int(float(m.group(1)) * mult)
+
+
+def parse_tags(page, base):
+    out = []
+    seen = set()
+    parts = re.split(r'<div class="group px-4 py-3">', page)[1:]
+    for blk in parts:
+        h = re.search(r'<a href="/(?:library/)?([^"]+)"\s+class="group-hover:underline"', blk)
+        if not h:
+            h = re.search(r'<span class="group-hover:underline">([^<]+)</span>', blk)
+        if not h:
+            continue
+        name = htmllib.unescape(h.group(1)).strip()
+        if name in seen:
+            continue
+        seen.add(name)
+        desk = blk.split("hidden md:flex", 1)
+        desk = desk[1] if len(desk) > 1 else blk
+        size = re.search(r'<p\s+class="col-span-2[^"]*">\s*([\d.]+\s*[KMGT]?B)\s*</p>', desk)
+        ctx = re.search(r'<p\s+class="col-span-2[^"]*">\s*([\d.]+\s*[KM]?)\s*</p>', desk)
+        inp = re.search(r'<div class="col-span-2[^"]*">\s*([^<]*?)\s*(?:<|$)', desk)
+        dig = re.search(r'<span class="font-mono text-\[11px\]">\s*([0-9a-f]{6,})\s*</span>', desk)
+        upd = None
+        if dig:
+            tail = desk[dig.end():dig.end() + 200]
+            tail = _txt(tail.split("<", 1)[0])
+            upd = re.sub(r"^[^A-Za-z0-9]+", "", tail) or None
+        size_txt = size.group(1).replace(" ", "") if size else None
+        sb = parse_size_bytes(size_txt) if size_txt else None
+        out.append({
+            "name": name if ":" in name else base + ":" + name,
+            "tag": name.split(":", 1)[-1],
+            "size": size_txt,
+            "size_bytes": sb,
+            "context": ctx.group(1).strip() if ctx else None,
+            "input": inp.group(1).strip() if inp and inp.group(1).strip() else None,
+            "digest": dig.group(1) if dig else None,
+            "updated": upd,
+        })
+    return out
+
+
+def market_tags(name):
+    name = (name or "").strip().strip("/")
+    if not re.match(r"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)?$", name):
+        raise PanelError("bad model name")
+    url = "https://ollama.com/%s/tags" % (name if "/" in name else "library/" + name)
+
+    def go():
+        try:
+            page = fetch_page(url)
+        except (urllib.error.URLError, OSError) as e:
+            return {"ok": False, "url": url, "message": "Could not fetch ollama.com: %s" % e, "tags": []}
+        tags = parse_tags(page, name)
+        if tags:
+            return {"ok": True, "url": url, "tags": tags}
+        return {"ok": False, "url": url, "tags": [],
+                "message": "Could not parse the tags page (its layout may have changed). "
+                           "Open it in the browser instead."}
+    res = cached("tags:" + name.lower(), go)
+    res = dict(res)
+    res["tags"] = [dict(t, fits=fits_gpu(t.get("size_bytes"))) for t in res.get("tags", [])]
+    return res
+
+
+# --------------------------------------------------------------------------
+# models
+# --------------------------------------------------------------------------
+_ctx_cache = {}
+
+
+def context_length_for(name, digest, details):
+    key = (name, digest)
+    if key in _ctx_cache:
+        return _ctx_cache[key]
+    cl = (details or {}).get("context_length")
+    if not cl:
+        try:
+            st, obj = oll("POST", "/api/show", {"model": name}, timeout=15)
+            if st == 200:
+                for k, v in (obj.get("model_info") or {}).items():
+                    if k.endswith(".context_length") and isinstance(v, int):
+                        cl = v
+                        break
+        except OllamaDown:
+            return None
+    if cl:
+        _ctx_cache[key] = cl
+    return cl
+
+
+def list_models():
+    obj = oll_ok("GET", "/api/tags")
+    presets = load_json("presets.json", {})
+    out = []
+    for m in obj.get("models", []):
+        d = m.get("details") or {}
+        name = m.get("name") or m.get("model")
+        out.append({
+            "name": name,
+            "family": d.get("family"),
+            "parameter_size": d.get("parameter_size"),
+            "quantization": d.get("quantization_level"),
+            "size": m.get("size", 0),
+            "modified_at": m.get("modified_at"),
+            "digest": (m.get("digest") or "")[:12],
+            "context_length": context_length_for(name, m.get("digest"), d),
+            "capabilities": m.get("capabilities"),
+            "fits": fits_gpu(m.get("size")),
+            "preset_of": (presets.get(name) or {}).get("base") if isinstance(presets, dict) else None,
+        })
+    return out
+
+
+def show_model(name):
+    return oll_ok("POST", "/api/show", {"model": name}, timeout=20)
+
+
+# --------------------------------------------------------------------------
+# downloads (pull queue)
+# --------------------------------------------------------------------------
+class Job:
+    def __init__(self, jid, model):
+        self.id = jid
+        self.model = model
+        self.status = "queued"  # queued running done error cancelled
+        self.message = "queued"
+        self.layers = {}
+        self.samples = collections.deque(maxlen=40)
+        self.cancel = False
+        self.resp = None
+        self.started = None
+        self.finished = None
+
+    def to_dict(self):
+        total = sum(l["total"] for l in self.layers.values())
+        done = sum(min(l["completed"], l["total"]) for l in self.layers.values())
+        speed = None
+        if len(self.samples) >= 2 and self.status == "running":
+            t0, c0 = self.samples[0]
+            t1, c1 = self.samples[-1]
+            if t1 - t0 > 0.5 and c1 >= c0:
+                speed = (c1 - c0) / (t1 - t0)
+        eta = None
+        if speed and speed > 0 and total > done:
+            eta = (total - done) / speed
+        return {"id": self.id, "model": self.model, "status": self.status, "message": self.message,
+                "total": total, "completed": done, "layers": len(self.layers),
+                "speed_bps": speed, "eta_s": eta, "started": self.started, "finished": self.finished}
+
+
+class Downloads:
+    def __init__(self):
+        self.jobs = []
+        self.cv = threading.Condition()
+        self.seq = 0
+        self.thread = threading.Thread(target=self._worker, daemon=True)
+        self.thread.start()
+
+    def add(self, model):
+        with self.cv:
+            for j in self.jobs:
+                if j.model == model and j.status in ("queued", "running"):
+                    raise PanelError("%s is already queued or downloading" % model)
+            self.seq += 1
+            job = Job(self.seq, model)
+            self.jobs.append(job)
+            if len(self.jobs) > 30:
+                self.jobs = [j for j in self.jobs if j.status in ("queued", "running")] + \
+                            [j for j in self.jobs if j.status not in ("queued", "running")][-20:]
+            self.cv.notify()
+        return job
+
+    def cancel(self, jid):
+        with self.cv:
+            for j in self.jobs:
+                if j.id == jid and j.status in ("queued", "running"):
+                    j.cancel = True
+                    if j.status == "queued":
+                        j.status = "cancelled"
+                        j.message = "cancelled before start"
+                        j.finished = time.time()
+                    resp = j.resp
+                    break
+            else:
+                raise PanelError("no such active download")
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+        return True
+
+    def snapshot(self):
+        with self.cv:
+            return [j.to_dict() for j in self.jobs][-20:]
+
+    def _next(self):
+        with self.cv:
+            while True:
+                for j in self.jobs:
+                    if j.status == "queued":
+                        j.status = "running"
+                        j.message = "starting"
+                        j.started = time.time()
+                        return j
+                self.cv.wait(1.0)
+
+    def _worker(self):
+        while True:
+            job = self._next()
+            try:
+                self._run(job)
+            except Exception as e:  # keep the worker alive no matter what
+                if job.status == "running":
+                    job.status = "error"
+                    job.message = "internal error: %s" % e
+            job.finished = job.finished or time.time()
+            log_activity("pull", job.model, "%s: %s" % (job.status, job.message))
+
+    def _run(self, job):
+        try:
+            resp = oll_stream("/api/pull", {"model": job.model, "stream": True}, timeout=120)
+        except OllamaDown as e:
+            job.status, job.message = "error", "Ollama unreachable: %s" % e
+            return
+        except PanelError as e:
+            job.status, job.message = "error", str(e)
+            return
+        job.resp = resp
+        try:
+            for raw in resp:
+                if job.cancel:
+                    break
+                try:
+                    ev = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if ev.get("error"):
+                    job.status, job.message = "error", str(ev["error"])
+                    return
+                st = ev.get("status", "")
+                job.message = st
+                dg = ev.get("digest")
+                if dg and ev.get("total"):
+                    layer = job.layers.setdefault(dg, {"total": 0, "completed": 0})
+                    layer["total"] = ev["total"]
+                    layer["completed"] = ev.get("completed", layer["completed"])
+                    job.samples.append((time.time(), sum(l["completed"] for l in job.layers.values())))
+                if st == "success":
+                    job.status, job.message = "done", "success"
+                    return
+            if job.cancel:
+                job.status, job.message = "cancelled", "cancelled (partial data is kept and resumes next time)"
+            elif job.status == "running":
+                job.status, job.message = "error", "stream ended before success"
+        except (OSError, ValueError) as e:
+            if job.cancel:
+                job.status, job.message = "cancelled", "cancelled (partial data is kept and resumes next time)"
+            else:
+                job.status, job.message = "error", "connection error: %s" % e
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+            job.resp = None
+
+
+DOWNLOADS = None
+
+
+# --------------------------------------------------------------------------
+# schedule guard
+# --------------------------------------------------------------------------
+def clean_schedules(items):
+    if not isinstance(items, list) or len(items) > 50:
+        raise PanelError("schedules must be a list (max 50)")
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            raise PanelError("bad schedule entry")
+        name = str(it.get("name", "")).strip()[:40]
+        try:
+            minute = int(it.get("minute"))
+            win = int(it.get("window_min"))
+        except (TypeError, ValueError):
+            raise PanelError("minute and window_min must be integers")
+        if not name:
+            raise PanelError("schedule name is required")
+        if not 0 <= minute <= 59:
+            raise PanelError("minute must be 0-59")
+        if not 0 <= win <= 29:
+            raise PanelError("window_min must be 0-29")
+        out.append({"name": name, "minute": minute, "window_min": win})
+    return out
+
+
+def guard_state(now=None):
+    now = now or datetime.datetime.now()
+    cur = now.minute + now.second / 60.0
+    hits = []
+    for s in get_schedules():
+        diff = (cur - s["minute"] + 30) % 60 - 30  # signed minutes since the scheduled minute
+        if -s["window_min"] <= diff <= s["window_min"]:
+            when = ("in %d min" % round(-diff)) if diff < 0 else ("started %d min ago" % round(diff))
+            hits.append({"name": s["name"], "minute": s["minute"], "when": when})
+    msg = None
+    if hits:
+        msg = "; ".join("%s runs at :%02d (%s)" % (h["name"], h["minute"], h["when"]) for h in hits)
+    return {"active": bool(hits), "apps": hits, "message": msg}
+
+
+# --------------------------------------------------------------------------
+# actions
+# --------------------------------------------------------------------------
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-/]*(:[A-Za-z0-9_.\-]+)?$")
+
+
+def need_name(body, key="model"):
+    n = body.get(key)
+    if not isinstance(n, str) or not NAME_RE.match(n) or len(n) > 200:
+        raise PanelError("invalid model name")
+    return n
+
+
+def norm_keep_alive(v):
+    if v is None or v == "":
+        v = get_settings()["keep_alive"]
+    if isinstance(v, (int, float)):
+        return int(v)
+    v = str(v).strip()
+    if re.match(r"^-?\d+$", v):
+        return int(v)
+    if re.match(r"^\d+(\.\d+)?(ms|s|m|h)$", v):
+        return v
+    raise PanelError("keep_alive must look like 5m, 1h, 0 or -1")
+
+
+def act_load(body):
+    name = need_name(body)
+    ka = norm_keep_alive(body.get("keep_alive"))
+    t0 = time.time()
+    try:
+        oll_ok("POST", "/api/generate", {"model": name, "prompt": "", "keep_alive": ka, "stream": False}, timeout=900)
+    except (PanelError, OllamaDown) as e:
+        log_activity("load", name, "error: %s" % e)
+        raise
+    res = "loaded in %.1fs, keep_alive=%s" % (time.time() - t0, ka)
+    log_activity("load", name, res)
+    return {"ok": True, "message": res}
+
+
+def act_unload(body):
+    name = need_name(body)
+    try:
+        oll_ok("POST", "/api/generate", {"model": name, "prompt": "", "keep_alive": 0, "stream": False}, timeout=60)
+    except (PanelError, OllamaDown) as e:
+        log_activity("unload", name, "error: %s" % e)
+        raise
+    log_activity("unload", name, "unloaded")
+    return {"ok": True, "message": "unloaded"}
+
+
+def act_delete(body):
+    name = need_name(body)
+    if body.get("confirm") != name:
+        raise PanelError("type the exact model name to confirm deletion")
+    try:
+        oll_ok("DELETE", "/api/delete", {"model": name}, timeout=60)
+    except (PanelError, OllamaDown) as e:
+        log_activity("delete", name, "error: %s" % e)
+        raise
+    presets = load_json("presets.json", {})
+    if isinstance(presets, dict) and name in presets:
+        del presets[name]
+        save_json("presets.json", presets)
+    _ctx_cache.clear()
+    log_activity("delete", name, "deleted")
+    return {"ok": True, "message": "deleted"}
+
+
+def act_pull(body):
+    name = need_name(body)
+    job = DOWNLOADS.add(name)
+    log_activity("pull-queued", name, "job %d" % job.id)
+    return {"ok": True, "job": job.id}
+
+
+def act_pull_cancel(body):
+    try:
+        jid = int(body.get("id"))
+    except (TypeError, ValueError):
+        raise PanelError("id required")
+    DOWNLOADS.cancel(jid)
+    log_activity("pull-cancel", "", "job %d" % jid)
+    return {"ok": True}
+
+
+def clean_params(p):
+    if not isinstance(p, dict):
+        raise PanelError("parameters must be an object")
+    spec = {"num_ctx": (int, 256, 4194304), "temperature": (float, 0, 5), "top_p": (float, 0, 1),
+            "top_k": (int, 0, 1000), "num_predict": (int, -2, 1000000), "repeat_penalty": (float, 0, 5)}
+    out = {}
+    for k, v in p.items():
+        if v is None or v == "":
+            continue
+        if k not in spec:
+            raise PanelError("unsupported parameter: %s" % k)
+        typ, lo, hi = spec[k]
+        try:
+            val = typ(v)
+        except (TypeError, ValueError):
+            raise PanelError("%s must be a number" % k)
+        if not lo <= val <= hi:
+            raise PanelError("%s must be between %s and %s" % (k, lo, hi))
+        out[k] = val
+    return out
+
+
+def act_preset_create(body):
+    name = need_name(body, "name")
+    base = need_name(body, "base")
+    if name == base:
+        raise PanelError("preset name must differ from the base model")
+    params = clean_params(body.get("parameters") or {})
+    system = body.get("system")
+    req = {"model": name, "from": base, "stream": False}
+    if params:
+        req["parameters"] = params
+    if isinstance(system, str) and system.strip():
+        req["system"] = system.strip()
+    try:
+        oll_ok("POST", "/api/create", req, timeout=300)
+    except (PanelError, OllamaDown) as e:
+        log_activity("preset-create", name, "error: %s" % e)
+        raise
+    presets = load_json("presets.json", {})
+    if not isinstance(presets, dict):
+        presets = {}
+    presets[name] = {"base": base, "parameters": params, "system": req.get("system", ""),
+                     "created": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    save_json("presets.json", presets)
+    log_activity("preset-create", name, "from %s %s" % (base, json.dumps(params)))
+    return {"ok": True, "message": "created %s" % name}
+
+
+def act_preset_delete(body):
+    name = need_name(body, "name")
+    presets = load_json("presets.json", {})
+    if not isinstance(presets, dict) or name not in presets:
+        raise PanelError("not a recorded preset", 404)
+    err = None
+    try:
+        st, obj = oll("DELETE", "/api/delete", {"model": name}, timeout=60)
+        if st >= 400 and st != 404:
+            err = obj.get("error") if isinstance(obj, dict) else str(obj)
+    except OllamaDown as e:
+        err = str(e)
+    if err:
+        log_activity("preset-delete", name, "error: %s" % err)
+        raise PanelError("Ollama refused: %s" % err, 502)
+    del presets[name]
+    save_json("presets.json", presets)
+    _ctx_cache.clear()
+    log_activity("preset-delete", name, "deleted")
+    return {"ok": True}
+
+
+def act_settings(body):
+    ka = norm_keep_alive(body.get("keep_alive"))
+    s = get_settings()
+    s["keep_alive"] = str(ka)
+    save_json("settings.json", s)
+    log_activity("settings", "", "keep_alive=%s" % ka)
+    return {"ok": True, "settings": s}
+
+
+def act_schedules(body):
+    items = clean_schedules(body.get("schedules"))
+    save_json("schedules.json", items)
+    log_activity("schedules", "", "%d entries" % len(items))
+    return {"ok": True, "schedules": items}
+
+
+# --------------------------------------------------------------------------
+# status
+# --------------------------------------------------------------------------
+def status():
+    st = {"now": time.time(), "ollama_url": CFG["ollama"], "models_dir": models_dir(),
+          "panel_version": "0.1", "guard": guard_state(), "settings": get_settings(),
+          "downloads": DOWNLOADS.snapshot(), "gpu": gpu_info()}
+    try:
+        code, v = oll("GET", "/api/version", timeout=4)
+        st["ollama"] = {"up": code == 200, "version": v.get("version") if isinstance(v, dict) else None}
+        code, ps = oll("GET", "/api/ps", timeout=6)
+        running = []
+        if code == 200:
+            for m in ps.get("models", []):
+                size = m.get("size") or 0
+                vram = m.get("size_vram") or 0
+                running.append({
+                    "name": m.get("name") or m.get("model"), "size": size, "size_vram": vram,
+                    "gpu_pct": round(100.0 * vram / size, 1) if size else None,
+                    "context_length": m.get("context_length"), "expires_at": m.get("expires_at"),
+                    "digest": (m.get("digest") or "")[:12]})
+        st["running"] = running
+        st["ps_supported"] = code == 200
+    except OllamaDown as e:
+        st["ollama"] = {"up": False, "version": None, "error": str(e)}
+        st["running"] = []
+    return st
+
+
+# --------------------------------------------------------------------------
+# HTTP layer
+# --------------------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    server_version = "OllamaPanel/0.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    # -- guards
+    def _host_ok(self):
+        host = (self.headers.get("Host") or "").lower()
+        port = CFG["port"]
+        return host in ("127.0.0.1:%d" % port, "localhost:%d" % port)
+
+    def _send(self, code, obj=None, raw=None, ctype="application/json"):
+        body = raw if raw is not None else json.dumps(obj).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith("text/") or ctype == "application/json" else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _err(self, code, msg):
+        self._send(code, {"ok": False, "error": msg})
+
+    # -- GET
+    def do_GET(self):
+        if not self._host_ok():
+            return self._err(403, "bad Host header")
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        p = u.path
+        try:
+            if p in ("/", "/index.html"):
+                with open(os.path.join(STATIC_DIR, "index.html"), "rb") as f:
+                    return self._send(200, raw=f.read(), ctype="text/html")
+            if not p.startswith("/api/panel/"):
+                return self._err(404, "not found")
+            r = p[len("/api/panel/"):]
+            arg = lambda k, d="": (q.get(k) or [d])[0]  # noqa: E731
+            if r == "status":
+                return self._send(200, status())
+            if r == "models":
+                return self._send(200, {"models": list_models()})
+            if r == "show":
+                return self._send(200, show_model(need_name({"m": arg("name")}, "m")))
+            if r == "disk":
+                total = sum(m["size"] for m in list_models())
+                return self._send(200, disk_info(total))
+            if r == "gpu":
+                return self._send(200, gpu_info())
+            if r == "search":
+                return self._send(200, search_market(arg("q")))
+            if r == "library":
+                srt = arg("sort", "popular")
+                if srt not in ("popular", "newest"):
+                    return self._err(400, "sort must be popular or newest")
+                return self._send(200, market_library(srt))
+            if r == "tags":
+                return self._send(200, market_tags(arg("name")))
+            if r == "presets":
+                return self._send(200, {"presets": load_json("presets.json", {})})
+            if r == "schedules":
+                return self._send(200, {"schedules": get_schedules()})
+            if r == "activity":
+                with _act_lock:
+                    return self._send(200, {"activity": list(ACTIVITY)[::-1]})
+            return self._err(404, "not found")
+        except OllamaDown as e:
+            return self._err(503, "Ollama unreachable: %s" % e)
+        except PanelError as e:
+            return self._err(e.status, str(e))
+        except BrokenPipeError:
+            return
+        except Exception as e:
+            return self._err(500, "internal error: %s" % e)
+
+    # -- POST
+    ACTIONS = {
+        "load": act_load, "unload": act_unload, "delete": act_delete, "pull": act_pull,
+        "pull_cancel": act_pull_cancel, "preset_create": act_preset_create,
+        "preset_delete": act_preset_delete, "settings": act_settings, "schedules": act_schedules,
+    }
+
+    def do_POST(self):
+        if not self._host_ok():
+            return self._err(403, "bad Host header")
+        if self.headers.get("X-Panel") != "1":
+            return self._err(403, "missing X-Panel header")
+        if "application/json" not in (self.headers.get("Content-Type") or "").lower():
+            return self._err(415, "Content-Type must be application/json")
+        origin = self.headers.get("Origin")
+        if origin and origin.lower() not in ("http://127.0.0.1:%d" % CFG["port"], "http://localhost:%d" % CFG["port"]):
+            return self._err(403, "bad Origin")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return self._err(400, "bad Content-Length")
+        if n <= 0 or n > 1024 * 1024:
+            return self._err(400, "JSON body required (max 1 MB)")
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except ValueError:
+            return self._err(400, "invalid JSON")
+        if not isinstance(body, dict):
+            return self._err(400, "JSON body must be an object")
+        p = urllib.parse.urlparse(self.path).path
+        if not p.startswith("/api/panel/"):
+            return self._err(404, "not found")
+        r = p[len("/api/panel/"):]
+        try:
+            if r == "chat":
+                return self._chat(body)
+            fn = self.ACTIONS.get(r)
+            if not fn:
+                return self._err(404, "unknown action")
+            return self._send(200, fn(body))
+        except OllamaDown as e:
+            return self._err(503, "Ollama unreachable: %s" % e)
+        except PanelError as e:
+            return self._err(e.status, str(e))
+        except BrokenPipeError:
+            return
+        except Exception as e:
+            return self._err(500, "internal error: %s" % e)
+
+    def _chat(self, body):
+        name = need_name(body)
+        msgs = body.get("messages")
+        if not isinstance(msgs, list) or not msgs or len(msgs) > 20:
+            raise PanelError("messages required")
+        clean = []
+        for m in msgs:
+            if not isinstance(m, dict) or m.get("role") not in ("system", "user", "assistant") \
+                    or not isinstance(m.get("content"), str):
+                raise PanelError("bad message")
+            clean.append({"role": m["role"], "content": m["content"]})
+        req = {"model": name, "messages": clean, "stream": True, "keep_alive": norm_keep_alive(body.get("keep_alive"))}
+        resp = oll_stream("/api/chat", req, timeout=600)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        result = "ok"
+        try:
+            for raw in resp:
+                self.wfile.write(raw if raw.endswith(b"\n") else raw + b"\n")
+                self.wfile.flush()
+                try:
+                    ev = json.loads(raw.decode("utf-8", "replace"))
+                    if ev.get("error"):
+                        result = "error: %s" % ev["error"]
+                except ValueError:
+                    pass
+        except (BrokenPipeError, ConnectionError, OSError):
+            result = "client stopped"
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+            log_activity("chat", name, result)
+        self.close_connection = True
+
+
+def main():
+    global DOWNLOADS
+    ap = argparse.ArgumentParser(description="Local web control panel for Ollama")
+    ap.add_argument("--port", type=int, default=8788)
+    ap.add_argument("--ollama", default="http://127.0.0.1:11434")
+    ap.add_argument("--no-browser", action="store_true")
+    a = ap.parse_args()
+    CFG["port"] = a.port
+    CFG["ollama"] = a.ollama.rstrip("/")
+    os.makedirs(DATA_DIR, exist_ok=True)
+    load_activity()
+    get_schedules()
+    DOWNLOADS = Downloads()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv.daemon_threads = True
+    url = "http://127.0.0.1:%d/" % a.port
+    print("Ollama Panel on %s (Ollama at %s). Ctrl+C to stop." % (url, CFG["ollama"]))
+    sys.stdout.flush()
+    if not a.no_browser:
+        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

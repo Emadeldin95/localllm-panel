@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ollama Panel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#12141a;--p:#1b1f29;--p2:#232938;--bd:#2f3649;--tx:#dde3f0;--mu:#8b95ad;--ac:#5aa9ff;--ok:#3fb950;--wa:#e3a008;--er:#f05252}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 Segoe UI,Arial,sans-serif}
+a{color:var(--ac)}
+header{padding:10px 18px;background:var(--p);border-bottom:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:14px;align-items:center}
+header h1{font-size:17px;margin:0}
+.pill{padding:2px 9px;border-radius:10px;font-size:12px;background:var(--p2);border:1px solid var(--bd)}
+.pill.ok{color:var(--ok);border-color:var(--ok)}.pill.bad{color:var(--er);border-color:var(--er)}
+.mu{color:var(--mu)}.small{font-size:12px}
+.banner{padding:8px 18px;font-weight:600}
+.banner.red{background:#4a1a1a;color:#ffb4b4}.banner.amber{background:#46350a;color:#ffd978}
+.bar{height:8px;background:#0c0e13;border-radius:4px;overflow:hidden;min-width:90px;display:inline-block;vertical-align:middle;width:120px}
+.bar>i{display:block;height:100%;background:var(--ac)}
+.bar.warn>i{background:var(--wa)}.bar.red>i{background:var(--er)}.bar.green>i{background:var(--ok)}
+main{padding:14px 18px;max-width:1400px;margin:0 auto}
+.panel{background:var(--p);border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.panel h2{font-size:14px;margin:0 0 8px;color:var(--mu);text-transform:uppercase;letter-spacing:.05em}
+.scroll{overflow:auto;border:1px solid var(--bd);border-radius:6px;background:#161a23}
+.h-run{height:96px}.h-main{height:380px}.h-tall{height:440px}.h-s{height:200px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:5px 8px;text-align:left;border-bottom:1px solid var(--bd);white-space:nowrap;vertical-align:top}
+th{position:sticky;top:0;background:var(--p2);font-weight:600;font-size:12px;color:var(--mu);z-index:1}
+td.wrap{white-space:normal}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px}
+.tab{padding:6px 14px;border:1px solid var(--bd);border-radius:6px;background:var(--p);color:var(--mu);cursor:pointer}
+.tab.on{background:var(--p2);color:var(--tx);border-color:var(--ac)}
+.sec{display:none}.sec.on{display:block}
+button{background:var(--p2);color:var(--tx);border:1px solid var(--bd);border-radius:5px;padding:3px 10px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--ac)}button:disabled{opacity:.45;cursor:default}
+button.pri{background:#1f4f86;border-color:#2c6db8}button.dan{color:#ffb4b4}
+input,select,textarea{background:#0f1218;color:var(--tx);border:1px solid var(--bd);border-radius:5px;padding:4px 7px;font:inherit}
+textarea{width:100%;resize:vertical}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+.badge{padding:1px 8px;border-radius:9px;font-size:12px;font-weight:600}
+.b-fits{background:#12381d;color:var(--ok)}.b-tight{background:#46350a;color:var(--wa)}
+.b-spills{background:#4a1a1a;color:var(--er)}.b-unknown{background:var(--p2);color:var(--mu)}
+.chip{cursor:pointer;border:1px solid transparent;padding:1px 8px;font-size:12px}.chip.on{border-color:var(--ac);background:#1f4f86;color:#fff}
+.cap{display:inline-block;padding:0 6px;margin-right:3px;border-radius:4px;background:#26304a;color:#aac4ff;font-size:11px}
+pre{background:#0f1218;border:1px solid var(--bd);border-radius:6px;padding:8px;margin:4px 0 10px;white-space:pre-wrap;word-break:break-word;font:12px/1.4 Consolas,monospace}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.out{height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0f1218;border:1px solid var(--bd);border-radius:6px;padding:8px;font:13px/1.4 Consolas,monospace}
+.think{color:var(--mu);font-style:italic}
+#msg{position:fixed;right:14px;bottom:14px;max-width:420px;padding:8px 12px;border-radius:6px;background:var(--p2);border:1px solid var(--bd);display:none;z-index:9}
+#modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;z-index:8;padding:30px}
+#modal>div{background:var(--p);border:1px solid var(--bd);border-radius:8px;max-width:900px;margin:0 auto;padding:14px;max-height:100%;overflow:auto}
+label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ollama Panel</h1>
+  <span id="h-state" class="pill">checking...</span>
+  <span id="h-ver" class="mu small"></span>
+  <span class="small mu">models dir: <span id="h-dir"></span></span>
+  <a class="small" href="https://ollama.com/library" target="_blank" rel="noopener">ollama.com/library</a>
+  <span id="h-gpu" class="small"></span>
+  <span id="h-disk" class="small"></span>
+</header>
+<div id="b-down" class="banner red" style="display:none">Ollama is not reachable. <span id="b-down-t" class="small"></span> <button onclick="poll()">Retry</button></div>
+<div id="b-guard" class="banner amber" style="display:none"></div>
+
+<main>
+<div class="panel">
+  <h2>Running now</h2>
+  <div class="scroll h-run"><table><thead><tr><th>Model</th><th>Total size</th><th>GPU / CPU</th><th>Context</th><th>Unloads in</th><th></th></tr></thead><tbody id="run-body"></tbody></table></div>
+</div>
+
+<div class="tabs" id="tabs"></div>
+
+<!-- MODELS -->
+<div class="sec" id="s-models">
+  <div class="panel"><h2>Installed models</h2>
+    <div class="row"><button onclick="loadModels()">Refresh</button>
+      <span class="mu small">Fits GPU: weights + ~1.5 GiB (8k context) vs total VRAM. Load uses keep_alive</span>
+      <input id="ka" size="6" title="default keep_alive: 5m, 1h, 0, -1"> <button onclick="saveKeepAlive()">Save default</button></div>
+    <div class="scroll h-main"><table><thead><tr><th>Name</th><th>Family</th><th>Params</th><th>Quant</th><th>Disk</th><th>Modified</th><th>Context</th><th>GPU fit</th><th>Actions</th></tr></thead><tbody id="mod-body"></tbody></table></div>
+  </div>
+</div>
+
+<!-- DOWNLOAD -->
+<div class="sec" id="s-dl">
+  <div class="panel"><h2>Download (pull)</h2>
+    <div class="row"><input id="dl-name" size="34" placeholder="e.g. qwen3:14b"> <button class="pri" onclick="startPull($('dl-name').value)">Add to queue</button>
+      <span class="mu small">Downloads run one at a time. Cancelling keeps partial data; pulling again resumes.</span></div>
+    <div class="scroll h-main" id="dl-list"></div>
+  </div>
+</div>
+
+<!-- MARKET -->
+<div class="sec" id="s-mk">
+  <div class="panel"><h2>Marketplace (ollama.com)</h2>
+    <div class="row"><input id="mk-q" size="26" placeholder="filter name/description (Enter = search ollama.com if nothing matches)" oninput="mkInput()" onkeydown="if(event.key==='Enter')mkEnter()">
+      <select id="mk-sort" onchange="mkSortChange()" title="Sort the loaded list"><option value="popular">Popular</option><option value="newest">Newest</option><option value="name">Name A-Z</option><option value="pulls">Most pulls</option><option value="updated">Recently updated</option><option value="small">Smallest size</option><option value="large">Largest size</option></select>
+      <button id="mk-dir" onclick="mkDirToggle()" title="Reverse the sort direction"></button>
+      <select id="mk-inst" onchange="mkFilter()" title="Uses the models installed in local Ollama"><option value="all">Installed: any</option><option value="yes">Installed only</option><option value="no">Not installed</option></select>
+      <label class="small" title="Keeps models with at least one listed size that fits your GPU. Sizes on the list are parameter counts (e.g. 14b), so GB is estimated as params_billion * 0.6 + 1.5 (Q4 weights + context), and it must be within 90% of total VRAM (the same rule as the GPU fit badge)."><input type="checkbox" id="mk-fit" onchange="mkFilter()"> fits my GPU <span class="mu" id="mk-fit-note"></span></label>
+      <button onclick="mkClear()">Clear filters</button>
+      <button onclick="mkSearch()" title="Search ollama.com on the server instead of filtering the loaded list">Search ollama.com</button>
+      <span id="mk-count" class="small" style="display:inline-block;min-width:190px"></span>
+      <span id="mk-note" class="mu small"></span></div>
+    <div class="row small" style="min-height:26px;margin-bottom:4px"><span class="mu">Size:</span><span id="mk-bk">
+      <span class="cap chip" data-b="tiny" onclick="mkBk('tiny')">Tiny &lt;4b</span><span class="cap chip" data-b="small" onclick="mkBk('small')">Small 4-9b</span><span class="cap chip" data-b="medium" onclick="mkBk('medium')">Medium 10-16b</span><span class="cap chip" data-b="large" onclick="mkBk('large')">Large 17-40b</span><span class="cap chip" data-b="huge" onclick="mkBk('huge')">Huge &gt;40b</span></span></div>
+    <div class="row" id="mk-chips" style="min-height:26px"></div>
+    <div class="grid2">
+      <div><div class="scroll h-tall"><table><thead><tr><th>Model</th><th>Capabilities</th><th>Pulls</th><th>Sizes</th><th>Updated</th></tr></thead><tbody id="mk-body"></tbody></table></div></div>
+      <div><div class="row"><b id="mk-tag-title">Tags</b> <a id="mk-tag-link" href="#" target="_blank" rel="noopener" class="small"></a></div>
+        <div class="scroll h-tall"><table><thead><tr><th>Tag</th><th>Size</th><th>Context</th><th>Input</th><th>GPU fit</th><th></th></tr></thead><tbody id="tg-body"></tbody></table></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- PRESETS -->
+<div class="sec" id="s-pre">
+  <div class="panel"><h2>Presets (derived models for apps)</h2>
+    <div class="row">
+      <label class="f">Preset name<input id="pr-name" placeholder="atlas-qwen14b-16k"></label>
+      <label class="f">Base model<select id="pr-base"></select></label>
+      <label class="f">num_ctx<input id="pr-ctx" size="7" value="16384"></label>
+      <label class="f">temperature<input id="pr-temp" size="5" value="0.2"></label>
+      <label class="f">top_p<input id="pr-topp" size="5"></label>
+      <label class="f">num_predict<input id="pr-np" size="6"></label>
+    </div>
+    <label class="f">System prompt (optional)<textarea id="pr-sys" rows="2"></textarea></label>
+    <div class="row" style="margin-top:8px"><button class="pri" onclick="createPreset()">Create preset</button>
+      <span class="mu small">Creates a named model in Ollama (POST /api/create). Apps then call the preset name. Larger num_ctx uses more VRAM.</span></div>
+    <div class="scroll h-s"><table><thead><tr><th>Preset</th><th>Base</th><th>Parameters</th><th>Created</th><th></th></tr></thead><tbody id="pr-body"></tbody></table></div>
+  </div>
+</div>
+
+<!-- CHAT -->
+<div class="sec" id="s-chat">
+  <div class="panel"><h2>Quick test chat</h2>
+    <div class="row">
+      <label class="f">Model A<select id="ch-a"></select></label>
+      <label class="f">Model B (compare mode)<select id="ch-b"></select></label>
+      <label class="f"><span>&nbsp;</span><span><input type="checkbox" id="ch-cmp" onchange="chMode()"> Compare mode</span></label>
+    </div>
+    <label class="f">System prompt (optional)<input id="ch-sys"></label>
+    <label class="f" style="margin-top:6px">Prompt<textarea id="ch-p" rows="3">Explain in two sentences why the sky is blue.</textarea></label>
+    <div class="row" style="margin-top:8px"><button class="pri" id="ch-go" onclick="chatGo()">Send</button> <button id="ch-stop" onclick="chStop()" disabled>Stop</button>
+      <span id="ch-note" class="mu small"></span></div>
+    <div class="grid2">
+      <div><b id="ch-ta">Model A</b><div class="out" id="ch-oa"></div><div class="small mu" id="ch-sa"></div></div>
+      <div id="ch-colb" style="display:none"><b id="ch-tb">Model B</b><div class="out" id="ch-ob"></div><div class="small mu" id="ch-sb"></div></div>
+    </div>
+    <div class="small mu" id="ch-warn" style="display:none;margin-top:6px">Compare runs A, then B, never at once. On a 12 GB GPU loading B will evict A (and the other way round for your apps).</div>
+  </div>
+</div>
+
+<!-- USAGE -->
+<div class="sec" id="s-use">
+  <div class="panel"><h2>Usage notes for apps</h2>
+    <div class="row"><label class="f">Model or preset<select id="us-m" onchange="renderUsage()"></select></label></div>
+    <div class="scroll h-tall" style="padding:8px" id="us-body"></div>
+  </div>
+</div>
+
+<!-- SCHEDULES -->
+<div class="sec" id="s-sch">
+  <div class="panel"><h2>App schedules guard</h2>
+    <p class="mu small">Apps that use the GPU at a fixed minute every hour. From window_min minutes before to window_min minutes after that minute, Load / Chat / Compare / Pull ask for confirmation.</p>
+    <div class="scroll h-s"><table><thead><tr><th>Name</th><th>Minute past the hour</th><th>Window (min)</th><th></th></tr></thead><tbody id="sc-body"></tbody></table></div>
+    <div class="row" style="margin-top:8px"><button onclick="scAdd()">Add</button> <button class="pri" onclick="scSave()">Save</button></div>
+  </div>
+</div>
+
+<!-- ACTIVITY -->
+<div class="sec" id="s-act">
+  <div class="panel"><h2>Activity log (last 100)</h2>
+    <div class="row"><button onclick="loadActivity()">Refresh</button></div>
+    <div class="scroll h-tall"><table><thead><tr><th>Time</th><th>Action</th><th>Model</th><th>Result</th></tr></thead><tbody id="ac-body"></tbody></table></div>
+  </div>
+</div>
+</main>
+
+<div id="msg"></div>
+<div id="modal" onclick="if(event.target===this)this.style.display='none'"><div id="modal-in"></div></div>
+
+<script>
+var $ = function(id){return document.getElementById(id);};
+var ST = null, MODELS = [], PRESETS = {}, SCHED = [], TABS = [
+  ['models','Models'],['dl','Download'],['mk','Marketplace'],['pre','Presets'],['chat','Chat / Compare'],['use','Usage notes'],['sch','Schedules'],['act','Activity']];
+var ctrl = null, diskT = 0;
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function gb(b){return b==null?'-':(b/1073741824).toFixed(1)+' GiB';}
+function bytes(b){if(b==null)return '-';var u=['B','KB','MB','GB','TB'],i=0;while(b>=1024&&i<4){b/=1024;i++;}return b.toFixed(i?1:0)+' '+u[i];}
+function dur(s){if(s==null||!isFinite(s))return '-';s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+(m||h?m+'m ':'')+(s%60)+'s';}
+function toast(t,bad){var m=$('msg');m.textContent=t;m.style.borderColor=bad?'var(--er)':'var(--ok)';m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){m.style.display='none';},bad?8000:4000);}
+function fitsBadge(f){f=f||{level:'unknown'};var tip=f.need_gib?('needs ~'+f.need_gib+' GiB of '+f.vram_gib+' GiB'):'no GPU info';return '<span class="badge b-'+f.level+'" title="'+esc(tip)+'">'+({fits:'fits GPU',tight:'tight',spills:'spills to CPU',unknown:'unknown'}[f.level])+'</span>';}
+
+function api(path, opts){
+  return fetch('/api/panel/'+path, opts).then(function(r){return r.json().then(function(j){if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;});});
+}
+function post(action, body){
+  return api(action,{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify(body||{})});
+}
+function guardOk(what){
+  var g = ST && ST.guard;
+  if(g && g.active){return confirm(g.message+'\n\n'+what+' may evict the app\'s model from the GPU. Continue?');}
+  return true;
+}
+
+/* ---------- tabs ---------- */
+function initTabs(){
+  var h='';TABS.forEach(function(t){h+='<div class="tab" id="t-'+t[0]+'" onclick="showTab(\''+t[0]+'\')">'+t[1]+'</div>';});
+  $('tabs').innerHTML=h;
+  showTab(location.hash.slice(1)||'models');
+}
+function showTab(k){
+  if(!$('s-'+k))k='models';
+  TABS.forEach(function(t){$('t-'+t[0]).className='tab'+(t[0]===k?' on':'');$('s-'+t[0]).className='sec'+(t[0]===k?' on':'');});
+  location.hash=k;
+  if(k==='models')loadModels();
+  if(k==='pre')loadPresets();
+  if(k==='use'){fillSelects();}
+  if(k==='chat'){fillSelects();chMode();}
+  if(k==='sch')loadSched();
+  if(k==='act')loadActivity();
+  if(k==='dl')renderDownloads();
+  if(k==='mk'&&!MK.loaded)mkLoad();
+}
+
+/* ---------- status polling ---------- */
+function poll(){
+  return api('status').then(function(s){ST=s;renderStatus();}).catch(function(e){
+    $('h-state').textContent='panel unreachable';$('h-state').className='pill bad';
+  });
+}
+var lastDlKey='';
+function renderStatus(){
+  var s=ST,up=s.ollama&&s.ollama.up;
+  $('h-state').textContent=up?'Ollama up':'Ollama down';$('h-state').className='pill '+(up?'ok':'bad');
+  $('h-ver').textContent=up?('v'+s.ollama.version+' @ '+s.ollama_url):s.ollama_url;
+  $('h-dir').textContent=s.models_dir;
+  $('b-down').style.display=up?'none':'block';
+  $('b-down-t').textContent=up?'':(s.ollama&&s.ollama.error||'');
+  var g=s.guard;$('b-guard').style.display=g.active?'block':'none';
+  if(g.active)$('b-guard').textContent='Heads-up: '+g.message+' - loading another model will evict its model from the GPU.';
+  var gp=s.gpu;
+  if(gp&&gp.available){var x=gp.gpus[0],pct=100*x.mem_used_mib/x.mem_total_mib;
+    $('h-gpu').innerHTML='GPU '+esc(x.name)+': <span class="bar '+(pct>90?'red':pct>75?'warn':'')+'"><i style="width:'+pct.toFixed(0)+'%"></i></span> '+(x.mem_used_mib/1024).toFixed(1)+'/'+(x.mem_total_mib/1024).toFixed(1)+' GiB, '+x.util_pct+'% util, '+x.temp_c+' C';
+  } else $('h-gpu').innerHTML='<span class="mu">GPU: '+esc((gp&&gp.error)||'n/a')+'</span>';
+  var h='';
+  s.running.forEach(function(m){
+    var p=m.gpu_pct,cls=p===100?'green':(p>=50?'warn':'red'),exp='-';
+    if(m.expires_at){var t=Date.parse(m.expires_at);if(!isNaN(t)){var d=(t-Date.now())/1000;exp=d>3e8?'never':(d>0?dur(d):'expiring');}}
+    h+='<tr><td>'+esc(m.name)+'</td><td>'+gb(m.size)+'</td><td><span class="bar '+cls+'"><i style="width:'+(p||0)+'%"></i></span> '+(p==null?'-':p+'% GPU / '+(100-p).toFixed(1)+'% CPU')+(p!=null&&p<100?' <span class="badge b-spills">not fully on GPU</span>':'')+'</td><td>'+(m.context_length||'-')+'</td><td>'+exp+'</td><td><button onclick="unloadModel(\''+esc(m.name)+'\')">Unload</button></td></tr>';
+  });
+  $('run-body').innerHTML=h||'<tr><td colspan="6" class="mu">No model loaded.</td></tr>';
+  var dk=JSON.stringify(s.downloads.map(function(j){return [j.id,j.status];}));
+  if($('s-dl').className.indexOf('on')>=0)renderDownloads();
+  if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if(done&&$('s-models').className.indexOf('on')>=0)loadModels();}
+  if(document.activeElement!==$('ka'))$('ka').value=s.settings.keep_alive;
+  if(Date.now()-diskT>20000){diskT=Date.now();api('disk').then(function(d){$('h-disk').innerHTML='Models '+bytes(d.models_bytes)+' | free '+bytes(d.free_bytes)+' of '+bytes(d.total_bytes);}).catch(function(){});}
+}
+
+/* ---------- models ---------- */
+function loadModels(){
+  return api('models').then(function(r){MODELS=r.models;renderModels();fillSelects();}).catch(function(e){$('mod-body').innerHTML='<tr><td colspan="9" class="mu">'+esc(e.message)+'</td></tr>';});
+}
+function renderModels(){
+  var h='';
+  MODELS.forEach(function(m){
+    var n=esc(m.name);
+    h+='<tr><td>'+n+(m.preset_of?' <span class="cap">preset of '+esc(m.preset_of)+'</span>':'')+'</td><td>'+esc(m.family||'-')+'</td><td>'+esc(m.parameter_size||'-')+'</td><td>'+esc(m.quantization||'-')+'</td><td>'+gb(m.size)+'</td><td>'+esc((m.modified_at||'').slice(0,16).replace('T',' '))+'</td><td>'+(m.context_length||'-')+'</td><td>'+fitsBadge(m.fits)+'</td><td>'
+     +'<button onclick="loadModel(\''+n+'\')">Load</button> <button onclick="unloadModel(\''+n+'\')">Unload</button> <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
+  });
+  $('mod-body').innerHTML=h||'<tr><td colspan="9" class="mu">No models installed.</td></tr>';
+}
+function loadModel(n){
+  if(!guardOk('Loading '+n))return;
+  toast('Loading '+n+' ...');
+  post('load',{model:n}).then(function(r){toast(n+': '+r.message);poll();}).catch(function(e){toast(e.message,1);});
+}
+function unloadModel(n){post('unload',{model:n}).then(function(){toast(n+' unloaded');poll();}).catch(function(e){toast(e.message,1);});}
+function delModel(n){
+  var t=prompt('This permanently deletes '+n+' from disk.\nType the exact model name to confirm:');
+  if(t===null)return;
+  post('delete',{model:n,confirm:t}).then(function(){toast('deleted '+n);loadModels();poll();}).catch(function(e){toast(e.message,1);});
+}
+function details(n){
+  api('show?name='+encodeURIComponent(n)).then(function(r){
+    var h='<div class="row"><b>'+esc(n)+'</b><button onclick="$(\'modal\').style.display=\'none\'">Close</button></div>';
+    h+='<div class="small mu">Capabilities: '+esc((r.capabilities||[]).join(', ')||'-')+'</div>';
+    h+='<b>Parameters</b><pre>'+esc(r.parameters||'(none)')+'</pre><b>Template</b><pre>'+esc(r.template||'(none)')+'</pre><b>Modelfile</b><pre>'+esc(r.modelfile||'(none)')+'</pre>';
+    $('modal-in').innerHTML=h;$('modal').style.display='block';
+  }).catch(function(e){toast(e.message,1);});
+}
+function saveKeepAlive(){post('settings',{keep_alive:$('ka').value}).then(function(){toast('default keep_alive saved');poll();}).catch(function(e){toast(e.message,1);});}
+
+/* ---------- downloads ---------- */
+function startPull(name){
+  name=(name||'').trim();if(!name)return toast('enter a model name',1);
+  if(!guardOk('Pulling '+name+' (disk and network heavy, GPU unaffected, but check anyway)'))return;
+  post('pull',{model:name}).then(function(){toast('queued '+name);$('dl-name').value='';showTab('dl');poll();}).catch(function(e){toast(e.message,1);});
+}
+function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelling');poll();}).catch(function(e){toast(e.message,1);});}
+function renderDownloads(){
+  var d=(ST&&ST.downloads)||[],h='';
+  d.slice().reverse().forEach(function(j){
+    var pct=j.total?Math.min(100,100*j.completed/j.total):0,active=j.status==='running'||j.status==='queued';
+    h+='<div style="padding:8px 10px;border-bottom:1px solid var(--bd)"><div class="row" style="margin:0"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+j.status+'</span>'
+     +(active?'<button class="dan" onclick="cancelPull('+j.id+')">Cancel</button>':'')+'</div>'
+     +'<div class="bar '+(j.status==='done'?'green':'')+'" style="width:100%;margin:5px 0"><i style="width:'+pct.toFixed(1)+'%"></i></div>'
+     +'<div class="small mu">'+esc(j.message)+(j.total?' | '+bytes(j.completed)+' / '+bytes(j.total)+' ('+pct.toFixed(1)+'%) over '+j.layers+' layers':'')+(j.speed_bps?' | '+bytes(j.speed_bps)+'/s | ETA '+dur(j.eta_s):'')+'</div></div>';
+  });
+  $('dl-list').innerHTML=h||'<div class="mu" style="padding:10px">No downloads yet.</div>';
+}
+
+/* ---------- marketplace ---------- */
+var MK={lib:[],items:[],loaded:false,mode:'lib',caps:{},rankNew:{},inst:{},st:{sort:'popular',dir:'asc',q:'',caps:[],bk:[],fit:false,inst:'all'}};
+var MK_DEF_DIR={popular:'asc',newest:'asc',name:'asc',pulls:'desc',updated:'asc',small:'asc',large:'desc'};
+function mkParams(sz){var m=/^e?(?:(\d+)x)?(\d+(?:\.\d+)?)([bm])$/i.exec(String(sz).trim());if(!m)return null;var v=parseFloat(m[2])*(m[1]?parseInt(m[1],10):1);return m[3].toLowerCase()==='m'?v/1000:v;}
+function mkEstGb(p){return p*0.6+1.5;}
+function mkBucket(p){return p<4?'tiny':p<10?'small':p<17?'medium':p<=40?'large':'huge';}
+function mkNum(s){var m=/^\s*([\d.,]+)\s*([KMBkmb]?)/.exec(String(s||''));if(!m)return null;var v=parseFloat(m[1].replace(/,/g,''));if(isNaN(v))return null;return v*({'':1,k:1e3,m:1e6,b:1e9}[m[2].toLowerCase()]);}
+function mkAge(t){t=String(t||'').toLowerCase().replace('updated','').trim();if(/yesterday/.test(t))return 1;if(/today|just now|moment/.test(t))return 0;var d=Date.parse(t.replace(/^[^a-z0-9]+/,''));if(/[a-z]+\s+\d{1,2},\s*\d{4}/.test(t)&&!isNaN(d))return Math.max(0,(Date.now()-d)/86400000);
+  var m=/(\d+|an?|last)\s*(second|minute|hour|day|week|month|year)/.exec(t);if(!m)return null;var n=/^\d+$/.test(m[1])?parseInt(m[1],10):1;return n*{second:1/86400,minute:1/1440,hour:1/24,day:1,week:7,month:30,year:365}[m[2]];}
+function mkVramGib(){var g=ST&&ST.gpu;if(!g||!g.available||!g.gpus||!g.gpus.length)return null;var t=0;g.gpus.forEach(function(x){t=Math.max(t,x.mem_total_mib||0);});return t?t/1024:null;}
+function mkNote(html){$('mk-note').innerHTML=html;}
+function mkLink(r){return ' - <a href="'+esc(r.url)+'" target="_blank" rel="noopener">open on ollama.com</a>';}
+function mkErr(r){return '<span style="color:var(--er)">'+esc(r.message)+'</span> <a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open in browser</a>';}
+function mkSave(){try{localStorage.setItem('ollama_panel_mk',JSON.stringify(MK.st));}catch(e){}}
+function mkRestore(){try{var j=JSON.parse(localStorage.getItem('ollama_panel_mk')||'null');if(j&&typeof j==='object'){for(var k in MK.st){if(j[k]!==undefined&&typeof j[k]===typeof MK.st[k])MK.st[k]=j[k];}}}catch(e){}
+  if(!MK_DEF_DIR[MK.st.sort])MK.st.sort='popular';if(MK.st.dir!=='asc'&&MK.st.dir!=='desc')MK.st.dir='asc';}
+function mkUI(){
+  $('mk-q').value=MK.st.q;$('mk-sort').value=MK.st.sort;$('mk-fit').checked=!!MK.st.fit;$('mk-inst').value=MK.st.inst;
+  $('mk-dir').textContent=MK.st.dir==='asc'?'asc':'desc';
+  Array.prototype.forEach.call(document.querySelectorAll('#mk-bk [data-b]'),function(e){e.classList.toggle('on',MK.st.bk.indexOf(e.dataset.b)>=0);});
+  Array.prototype.forEach.call(document.querySelectorAll('#mk-chips [data-c]'),function(e){e.classList.toggle('on',MK.st.caps.indexOf(e.dataset.c)>=0);});
+}
+function mkRender(list){
+  var h=[];
+  list.forEach(function(m){
+    h.push('<tr><td class="wrap"><a href="#" onclick="mkTags(\''+esc(m.name)+'\');return false"><b>'+esc(m.name)+'</b></a><div class="small mu" style="max-width:340px">'+esc(m.description)+'</div></td><td class="wrap">'+m.capabilities.map(function(c){return '<span class="cap">'+esc(c)+'</span>';}).join('')+'</td><td>'+esc(m.pulls||'-')+'</td><td class="wrap">'+esc(m.sizes.join(', ')||'-')+'</td><td class="wrap">'+esc((m.updated||'-').replace('Updated ',''))+'</td></tr>');
+  });
+  $('mk-body').innerHTML=h.join('')||'<tr><td colspan="5" class="mu">No results.</td></tr>';
+  var rows=$('mk-body').children;
+  MK.items=list.map(function(m,i){
+    var ps=m.sizes.map(mkParams).filter(function(x){return x!=null;});
+    var base=m.name.split(':')[0].toLowerCase();
+    return {m:m,row:rows[i],idx:i,txt:(m.name+' '+m.description).toLowerCase(),caps:m.capabilities,ps:ps,
+      bks:ps.map(mkBucket),min:ps.length?Math.min.apply(null,ps):null,pulls:mkNum(m.pulls),age:mkAge(m.updated),
+      rnew:(MK.mode==='lib'&&MK.rankNew[m.name]!=null)?MK.rankNew[m.name]:i,inst:!!MK.inst[base]};
+  });
+  var cc={};list.forEach(function(m){m.capabilities.forEach(function(c){cc[c]=(cc[c]||0)+1;});});
+  MK.caps=cc;
+  var ch='';Object.keys(cc).sort(function(a,b){return cc[b]-cc[a];}).forEach(function(c){ch+='<span class="cap chip" data-c="'+esc(c)+'" onclick="mkChip(this.dataset.c)">'+esc(c)+' ('+cc[c]+')</span>';});
+  $('mk-chips').innerHTML=ch;
+  mkUI();
+}
+function mkChip(c){var a=MK.st.caps,i=a.indexOf(c);if(i>=0)a.splice(i,1);else a.push(c);mkUI();mkFilter();}
+function mkBk(b){var a=MK.st.bk,i=a.indexOf(b);if(i>=0)a.splice(i,1);else a.push(b);mkUI();mkFilter();}
+function mkFilter(){
+  var st=MK.st;st.q=$('mk-q').value.trim();st.fit=$('mk-fit').checked;st.inst=$('mk-inst').value;
+  var q=st.q.toLowerCase(),vram=mkVramGib(),fit=st.fit&&!!vram,n=0;
+  $('mk-fit').disabled=!vram;$('mk-fit-note').textContent=vram?'('+vram.toFixed(0)+' GiB)':'(no GPU info)';
+  MK.items.forEach(function(it){
+    var ok=(!q||MK.mode==='search'||it.txt.indexOf(q)>=0)
+      &&st.caps.every(function(c){return it.caps.indexOf(c)>=0;})
+      &&(!st.bk.length||it.bks.some(function(b){return st.bk.indexOf(b)>=0;}))
+      &&(!fit||it.ps.some(function(p){return mkEstGb(p)<=0.9*vram;}))
+      &&(st.inst==='all'||(st.inst==='yes')===it.inst);
+    var d=ok?'':'none';if(it.row.style.display!==d)it.row.style.display=d;if(ok)n++;
+  });
+  $('mk-count').textContent=MK.items.length+' models (showing '+n+')';
+  mkSave();return n;
+}
+function mkSort(){
+  var s=MK.st.sort,sg=MK.st.dir==='asc'?1:-1;
+  var key={popular:function(i){return i.idx;},newest:function(i){return i.rnew;},name:function(i){return i.m.name.toLowerCase();},
+    pulls:function(i){return i.pulls;},updated:function(i){return i.age;},small:function(i){return i.min;},large:function(i){return i.min;}}[s];
+  var arr=MK.items.slice().sort(function(a,b){
+    var x=key(a),y=key(b);
+    if(x==null&&y==null)return a.idx-b.idx;if(x==null)return 1;if(y==null)return -1;
+    if(x<y)return -sg;if(x>y)return sg;return a.idx-b.idx;
+  });
+  var fr=document.createDocumentFragment();arr.forEach(function(i){fr.appendChild(i.row);});$('mk-body').appendChild(fr);
+}
+function mkSortChange(){MK.st.sort=$('mk-sort').value;MK.st.dir=MK_DEF_DIR[MK.st.sort];mkUI();mkSort();mkSave();}
+function mkDirToggle(){MK.st.dir=MK.st.dir==='asc'?'desc':'asc';mkUI();mkSort();mkSave();}
+function mkClear(){var s=MK.st;s.q='';s.caps=[];s.bk=[];s.fit=false;s.inst='all';mkUI();if(MK.mode==='search'&&MK.loaded){MK.mode='lib';mkRender(MK.lib);mkNote('');}mkFilter();}
+function mkLoad(){
+  mkRestore();mkUI();mkNote('loading library...');
+  var pop=api('library?sort=popular'),nw=api('library?sort=newest').catch(function(){return null;}),loc=api('models').catch(function(){return null;});
+  Promise.all([pop,nw,loc]).then(function(a){
+    var r=a[0];
+    if(a[1]&&a[1].ok){MK.rankNew={};a[1].results.forEach(function(m,i){MK.rankNew[m.name]=i;});}
+    MK.inst={};((a[2]&&a[2].models)||MODELS||[]).forEach(function(m){MK.inst[String(m.name||'').split(':')[0].toLowerCase()]=1;});
+    MK.lib=r.results;MK.loaded=true;MK.mode='lib';mkRender(MK.lib);mkSort();mkFilter();
+    mkNote((r.cached?'cached':'loaded')+mkLink(r)+(a[1]&&a[1].ok?'':' (newest order unavailable)'));
+  }).catch(function(e){mkNote(esc(e.message));});
+}
+function mkInput(){
+  if(MK.mode==='search'&&MK.loaded){MK.mode='lib';mkRender(MK.lib);mkSort();mkNote('');}
+  if(MK.loaded)mkFilter();
+}
+function mkEnter(){
+  if(!MK.loaded){mkSearch();return;}
+  if(mkFilter()===0&&$('mk-q').value.trim())mkSearch();
+}
+function mkSearch(){
+  var q=$('mk-q').value.trim();mkNote('searching...');
+  api('search?q='+encodeURIComponent(q)).then(function(r){
+    if(!r.ok){mkNote(mkErr(r));return;}
+    MK.mode='search';mkRender(r.results);mkSort();mkFilter();
+    mkNote('server search for "'+esc(q)+'"'+(r.cached?' (cached)':'')+mkLink(r));
+  }).catch(function(e){mkNote(esc(e.message));});
+}
+function mkTags(name){
+  $('mk-tag-title').textContent='Tags: '+name;$('tg-body').innerHTML='<tr><td colspan="6" class="mu">loading...</td></tr>';
+  api('tags?name='+encodeURIComponent(name)).then(function(r){
+    var l=$('mk-tag-link');l.href=r.url;l.textContent='open on ollama.com';
+    if(!r.ok){$('tg-body').innerHTML='<tr><td colspan="6" class="wrap" style="color:var(--er)">'+esc(r.message)+' <a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open in browser</a></td></tr>';return;}
+    var h='';r.tags.forEach(function(t){
+      h+='<tr><td>'+esc(t.name)+'</td><td>'+esc(t.size||'-')+'</td><td>'+esc(t.context||'-')+'</td><td>'+esc(t.input||'-')+'</td><td>'+fitsBadge(t.fits)+'</td><td><button onclick="startPull(\''+esc(t.name)+'\')">Download</button></td></tr>';
+    });
+    $('tg-body').innerHTML=h;
+  }).catch(function(e){$('tg-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+}
+
+/* ---------- presets ---------- */
+function fillSelects(){
+  var opts=MODELS.map(function(m){return '<option>'+esc(m.name)+'</option>';}).join('');
+  ['pr-base','ch-a','ch-b','us-m'].forEach(function(id){var e=$(id),v=e.value;e.innerHTML=opts;if(v)e.value=v;});
+  if(!MODELS.length&&$('s-chat').className.indexOf('on')>=0||!MODELS.length&&$('s-use').className.indexOf('on')>=0)loadModels();
+  renderUsage();
+}
+function loadPresets(){
+  if(!MODELS.length)loadModels();
+  api('presets').then(function(r){PRESETS=r.presets||{};var h='';
+    Object.keys(PRESETS).forEach(function(k){var p=PRESETS[k];
+      h+='<tr><td>'+esc(k)+'</td><td>'+esc(p.base)+'</td><td>'+esc(JSON.stringify(p.parameters))+(p.system?' + system prompt':'')+'</td><td>'+esc(p.created)+'</td><td><button class="dan" onclick="delPreset(\''+esc(k)+'\')">Delete</button></td></tr>';});
+    $('pr-body').innerHTML=h||'<tr><td colspan="5" class="mu">No presets recorded.</td></tr>';});
+}
+function createPreset(){
+  var b={name:$('pr-name').value.trim(),base:$('pr-base').value,system:$('pr-sys').value,parameters:{num_ctx:$('pr-ctx').value,temperature:$('pr-temp').value,top_p:$('pr-topp').value,num_predict:$('pr-np').value}};
+  post('preset_create',b).then(function(r){toast(r.message);loadPresets();loadModels();}).catch(function(e){toast(e.message,1);});
+}
+function delPreset(n){if(!confirm('Delete preset '+n+' (removes the derived model, not the base)?'))return;
+  post('preset_delete',{name:n}).then(function(){toast('deleted');loadPresets();loadModels();}).catch(function(e){toast(e.message,1);});}
+
+/* ---------- chat / compare ---------- */
+function chMode(){var c=$('ch-cmp').checked;$('ch-colb').style.display=c?'block':'none';$('ch-warn').style.display=c?'block':'none';}
+function chStop(){if(ctrl)ctrl.abort();}
+function runChat(model,outEl,statEl){
+  outEl.textContent='';statEl.textContent='waiting for model ...';
+  var msgs=[],sys=$('ch-sys').value.trim();if(sys)msgs.push({role:'system',content:sys});msgs.push({role:'user',content:$('ch-p').value});
+  ctrl=new AbortController();var final=null,t0=Date.now(),first=null;
+  return fetch('/api/panel/chat',{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify({model:model,messages:msgs}),signal:ctrl.signal}).then(function(r){
+    if(!r.ok)return r.json().then(function(j){throw new Error(j.error||('HTTP '+r.status));});
+    var rd=r.body.getReader(),dec=new TextDecoder(),buf='',txt='',th='';
+    function render(){outEl.innerHTML=(th?'<span class="think">'+esc(th)+'</span>\n':'')+esc(txt);outEl.scrollTop=outEl.scrollHeight;}
+    function pump(){return rd.read().then(function(x){
+      if(x.done)return;buf+=dec.decode(x.value,{stream:true});var i;
+      while((i=buf.indexOf('\n'))>=0){var ln=buf.slice(0,i);buf=buf.slice(i+1);if(!ln.trim())continue;var ev;try{ev=JSON.parse(ln);}catch(e){continue;}
+        if(ev.error)throw new Error(ev.error);
+        if(ev.message){if(first===null)first=Date.now();if(ev.message.thinking)th+=ev.message.thinking;if(ev.message.content)txt+=ev.message.content;}
+        if(ev.done)final=ev;}
+      render();var dt=(Date.now()-t0)/1000;statEl.textContent='streaming ... '+dt.toFixed(0)+'s';return pump();});}
+    return pump();
+  }).then(function(){
+    if(final&&final.eval_duration){var tps=final.eval_count/(final.eval_duration/1e9);
+      statEl.textContent=tps.toFixed(1)+' tokens/s | '+final.eval_count+' output tokens | '+(final.prompt_eval_count||0)+' prompt tokens | load '+((final.load_duration||0)/1e9).toFixed(1)+'s | total '+((final.total_duration||0)/1e9).toFixed(1)+'s';
+      return {tps:tps};
+    }
+    statEl.textContent='(no timing info returned)';return {};
+  }).catch(function(e){statEl.textContent=e.name==='AbortError'?'stopped':('error: '+e.message);throw e;});
+}
+function chatGo(){
+  var cmp=$('ch-cmp').checked,a=$('ch-a').value,b=$('ch-b').value;
+  if(!a||(cmp&&!b))return toast('pick a model',1);
+  if(cmp&&a===b)return toast('pick two different models',1);
+  if(!guardOk((cmp?'Compare ':'Chat with ')+a+(cmp?' and '+b:'')))return;
+  if(cmp&&!confirm('Compare runs '+a+' then '+b+'. Loading the second evicts the first from GPU memory on a 12 GB card. Continue?'))return;
+  $('ch-go').disabled=true;$('ch-stop').disabled=false;
+  $('ch-ta').textContent=a;$('ch-tb').textContent=b;$('ch-oa').textContent='';$('ch-ob').textContent='';$('ch-sa').textContent='';$('ch-sb').textContent='';
+  var p=runChat(a,$('ch-oa'),$('ch-sa'));
+  if(cmp)p=p.then(function(){return runChat(b,$('ch-ob'),$('ch-sb'));});
+  p.catch(function(){}).then(function(){$('ch-go').disabled=false;$('ch-stop').disabled=true;ctrl=null;poll();});
+}
+
+/* ---------- usage ---------- */
+function copyEl(id){var t=$(id).textContent;(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast('copied');}).catch(function(){var r=document.createRange();r.selectNode($(id));var s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('copy');toast('copied');});}
+function renderUsage(){
+  var m=$('us-m').value;if(!m){$('us-body').innerHTML='<span class="mu">No models.</span>';return;}
+  var base=(ST&&ST.ollama_url)||'http://127.0.0.1:11434';
+  var curl="curl "+base+"/api/chat -d '{\n  \"model\": \""+m+"\",\n  \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}],\n  \"stream\": false,\n  \"keep_alive\": \"5m\"\n}'";
+  var py="import json, urllib.request\n\nreq = urllib.request.Request(\n    \""+base+"/api/chat\",\n    data=json.dumps({\n        \"model\": \""+m+"\",\n        \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}],\n        \"stream\": False,\n        \"keep_alive\": \"5m\",\n    }).encode(),\n    headers={\"Content-Type\": \"application/json\"},\n)\nprint(json.load(urllib.request.urlopen(req))[\"message\"][\"content\"])\n\n# same call with requests:\n# import requests\n# r = requests.post(\""+base+"/api/chat\", json={\"model\": \""+m+"\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}], \"stream\": False})\n# print(r.json()[\"message\"][\"content\"])";
+  var oa="Base URL: "+base+"/v1\nAPI key:  anything (ignored, e.g. \"ollama\")\nModel:    "+m+"\n\ncurl "+base+"/v1/chat/completions -H 'Content-Type: application/json' -d '{\n  \"model\": \""+m+"\",\n  \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]\n}'";
+  var h='<div><b>Model name</b> <button onclick="copyEl(\'u1\')">Copy</button><pre id="u1">'+esc(m)+'</pre></div>'
+   +'<div><b>Native base URL</b> <button onclick="copyEl(\'u2\')">Copy</button><pre id="u2">'+esc(base)+'</pre></div>'
+   +'<div><b>curl (Git Bash / Linux / macOS)</b> <button onclick="copyEl(\'u3\')">Copy</button><pre id="u3">'+esc(curl)+'</pre></div>'
+   +'<div><b>Python</b> <button onclick="copyEl(\'u4\')">Copy</button><pre id="u4">'+esc(py)+'</pre></div>'
+   +'<div><b>OpenAI-compatible</b> <button onclick="copyEl(\'u5\')">Copy</button><pre id="u5">'+esc(oa)+'</pre></div>'
+   +'<div class="small mu">Tip: set num_ctx via a preset (Presets tab) so every app gets the same context size; a request that asks for a different num_ctx forces a model reload.</div>';
+  $('us-body').innerHTML=h;
+}
+
+/* ---------- schedules ---------- */
+function loadSched(){api('schedules').then(function(r){SCHED=r.schedules;renderSched();});}
+function renderSched(){var h='';SCHED.forEach(function(s,i){
+  h+='<tr><td><input value="'+esc(s.name)+'" onchange="SCHED['+i+'].name=this.value"></td><td><input size="4" value="'+s.minute+'" onchange="SCHED['+i+'].minute=this.value"></td><td><input size="4" value="'+s.window_min+'" onchange="SCHED['+i+'].window_min=this.value"></td><td><button class="dan" onclick="SCHED.splice('+i+',1);renderSched()">Remove</button></td></tr>';});
+  $('sc-body').innerHTML=h||'<tr><td colspan="4" class="mu">No schedules.</td></tr>';}
+function scAdd(){SCHED.push({name:'App',minute:0,window_min:10});renderSched();}
+function scSave(){post('schedules',{schedules:SCHED}).then(function(r){SCHED=r.schedules;renderSched();toast('saved');poll();}).catch(function(e){toast(e.message,1);});}
+
+/* ---------- activity ---------- */
+function loadActivity(){api('activity').then(function(r){var h='';r.activity.forEach(function(a){h+='<tr><td>'+esc(a.time)+'</td><td>'+esc(a.action)+'</td><td>'+esc(a.model)+'</td><td class="wrap">'+esc(a.result)+'</td></tr>';});
+  $('ac-body').innerHTML=h||'<tr><td colspan="4" class="mu">Nothing yet.</td></tr>';});}
+
+initTabs();poll();loadModels();
+setInterval(poll,3000);
+</script>
+</body>
+</html>
