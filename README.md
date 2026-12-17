@@ -25,7 +25,16 @@ Or double-click `run_panel.bat`. Needs Python 3.12+. Ollama must be running
   context length, a "fits GPU" badge, and Load / Unload / Re-pull / Details / Delete
   (delete needs the exact name typed). Load uses the default keep_alive shown above the table.
 - **Download tab**: a queue (one download at a time) with progress, speed, ETA and a Cancel
-  button. Cancelling keeps partial data; pulling again resumes.
+  button on every running or queued download (queued: removes it from the queue). Cancel
+  only stops the pull and never deletes files: the downloaded part is kept so it can be
+  resumed (pull the name again, or Resume under Leftovers) or deleted.
+- **Leftovers** (Download tab): lists partial downloads (`blobs/sha256-<64 hex>-partial` and
+  `-partial-<n>`, grouped per digest) and orphan blobs (complete `sha256-<64 hex>` files that
+  no manifest under `manifests/` references). Per item: model name, short digest, kind, size
+  on disk, last modified, sortable. The model name comes from the digests seen in this
+  panel's own pulls (`data/pulls.json`); others show "unknown (not from this panel)".
+  Actions: Resume (partials with a known name: queues a normal pull, Ollama continues from
+  the partial), Delete, and Delete all leftovers, each with a confirm showing the size to free.
 - **Marketplace tab**: opens with the full ollama.com library (about 280 models; one page each for
   `library?sort=popular` and `library?sort=newest`, cached 30 minutes). Everything after that is
   client-side over the loaded list (DOM built once, rows hidden/reordered):
@@ -44,6 +53,7 @@ Or double-click `run_panel.bat`. Needs Python 3.12+. Ollama must be running
     server search when nothing matches.
   - Click a model to open its tags (size, context, input type, fits badge, Download button which
     feeds the queue).
+- **Sortable tables**: every table with a labelled column sorts by clicking its header (ascending, descending, then back to the default order; arrow + aria-sort shown, Enter/Space works). Sorting uses typed values (bytes, pull counts, dates, relative ages, parameter sizes, durations, percentages, natural case-insensitive text); empty values stay last in both directions and ties keep their order. Button-only columns are not sortable. The choice is kept per table in localStorage (`ollama_panel_sort`) and survives the 3 s refresh. In the Marketplace the header sort and the Sort select / asc-desc button are the same setting (Model = Name, Pulls = Most pulls, Sizes = size sort, Updated = Recently updated; under the Updated header ascending means oldest first). Headers stay pinned while the panel scrolls.
 - **Presets tab**: creates a derived model with `POST /api/create` (`from` the base, with
   `num_ctx`, `temperature`, `top_p`, `num_predict`, optional system prompt) so apps just call
   the preset name. Recorded in `data/presets.json`.
@@ -78,6 +88,18 @@ size comes from the listing (decimal GB, converted).
 - Local only: no accounts, no API keys. The only outside traffic is the ollama.com page
   fetch for the Marketplace (User-Agent `ollama-panel/0.1`), cached 30 minutes in memory.
 
+### Leftover delete rules
+
+Only files whose name matches the strict patterns above, as regular files directly inside
+`blobs/` (symlinks and anything resolving outside it are refused), are ever deleted. A blob
+that any manifest references is never deleted (manifests are re-read right before each
+orphan is removed; an unreadable manifest disables orphan handling). Deleting is refused
+while any download is active or queued in the panel, or if a partial file changed in the
+last 120 s (something else, such as the `ollama` CLI, may be downloading); orphans that
+young are skipped. Each delete is written to the Activity log with the bytes freed. The
+partial naming follows Ollama's `server/download.go` as recalled; it could not be checked
+against the source offline, so if a future Ollama renames them, update `PART_RE`.
+
 ## Marketplace scraping caveat
 
 Ollama has no public search API, so the Marketplace reads the HTML of
@@ -89,8 +111,9 @@ browser; the rest of the panel is unaffected. Fix the parsers `parse_search` and
 
 ## Files
 
-- `ollama_panel.py` - server, Ollama and ollama.com clients, JSON API (`/api/panel/...`)
+- `ollama_panel.py` - server, Ollama and ollama.com clients, JSON API (`/api/panel/...`); options `--models-dir DIR` and `--data-dir DIR` (for testing against a
+  scratch folder)
 - `static/index.html` - the page (inline CSS and vanilla JS)
 - `run_panel.bat` - launcher
 - `data/` - local state (git-ignored): `presets.json`, `schedules.json`, `settings.json`,
-  `activity.jsonl`
+  `activity.jsonl`, `pulls.json` (digests seen per pulled model, for naming leftovers)

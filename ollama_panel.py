@@ -4,6 +4,7 @@
 Standard library only. Binds 127.0.0.1. See README.md.
 
     python ollama_panel.py [--port 8788] [--ollama http://127.0.0.1:11434] [--no-browser]
+                           [--models-dir DIR] [--data-dir DIR]
 """
 import argparse
 import collections
@@ -30,7 +31,7 @@ USER_AGENT = "ollama-panel/0.1"
 MARKET_TTL = 30 * 60
 KV_GIB = 1.5  # extra memory assumed for ~8k context (KV cache + buffers), in GiB
 
-CFG = {"ollama": "http://127.0.0.1:11434", "port": 8788}
+CFG = {"ollama": "http://127.0.0.1:11434", "port": 8788, "models_dir": None}
 
 # Ollama is local: never go through a system proxy for it.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -182,6 +183,8 @@ def oll_stream(path, body, timeout=300):
 
 
 def models_dir():
+    if CFG.get("models_dir"):
+        return CFG["models_dir"]
     env = os.environ.get("OLLAMA_MODELS")
     if env:
         return env
@@ -521,6 +524,9 @@ def show_model(name):
 # --------------------------------------------------------------------------
 # downloads (pull queue)
 # --------------------------------------------------------------------------
+CANCEL_MSG = "cancelled (the downloaded part is kept; resume or delete it under Leftovers)"
+
+
 class Job:
     def __init__(self, jid, model):
         self.id = jid
@@ -645,6 +651,7 @@ class Downloads:
                 job.message = st
                 dg = ev.get("digest")
                 if dg and ev.get("total"):
+                    record_digest(job.model, dg)
                     layer = job.layers.setdefault(dg, {"total": 0, "completed": 0})
                     layer["total"] = ev["total"]
                     layer["completed"] = ev.get("completed", layer["completed"])
@@ -653,12 +660,12 @@ class Downloads:
                     job.status, job.message = "done", "success"
                     return
             if job.cancel:
-                job.status, job.message = "cancelled", "cancelled (partial data is kept and resumes next time)"
+                job.status, job.message = "cancelled", CANCEL_MSG
             elif job.status == "running":
                 job.status, job.message = "error", "stream ended before success"
         except (OSError, ValueError) as e:
             if job.cancel:
-                job.status, job.message = "cancelled", "cancelled (partial data is kept and resumes next time)"
+                job.status, job.message = "cancelled", CANCEL_MSG
             else:
                 job.status, job.message = "error", "connection error: %s" % e
         finally:
@@ -670,6 +677,218 @@ class Downloads:
 
 
 DOWNLOADS = None
+
+
+# --------------------------------------------------------------------------
+# leftovers: partial downloads and orphan blobs
+# --------------------------------------------------------------------------
+# Ollama (server/download.go) writes an in-progress blob as sha256-<hex>-partial and
+# its parts as sha256-<hex>-partial-<n>; a finished blob is sha256-<hex>.
+BLOB_RE = re.compile(r"^sha256-([0-9a-f]{64})$")
+PART_RE = re.compile(r"^sha256-([0-9a-f]{64})-partial(?:-([0-9]{1,6}))?$")
+DIGEST_RE = re.compile(r"^sha256:([0-9a-f]{64})$")
+RECENT_S = 120
+_pulls_lock = threading.Lock()
+_leftover_lock = threading.Lock()
+
+
+def record_digest(model, dg):
+    m = DIGEST_RE.match(dg or "")
+    if not m:
+        return
+    hx = m.group(1)
+    with _pulls_lock:
+        data = load_json("pulls.json", {})
+        if not isinstance(data, dict):
+            data = {}
+        models = data.setdefault("models", {})
+        lst = models.setdefault(model, [])
+        if hx not in lst:
+            lst.append(hx)
+            save_json("pulls.json", data)
+
+
+def digest_names():
+    data = load_json("pulls.json", {})
+    out = {}
+    models = data.get("models") if isinstance(data, dict) else None
+    for name, lst in (models or {}).items():
+        if isinstance(lst, list):
+            for hx in lst:
+                if isinstance(hx, str) and name not in out.setdefault(hx, []):
+                    out[hx].append(name)
+    return out
+
+
+def manifest_digests():
+    """(set of referenced hex digests, number of manifests that could not be read)."""
+    root = os.path.join(models_dir(), "manifests")
+    refs, bad = set(), 0
+    for dp, _dn, fns in os.walk(root, followlinks=False):
+        for fn in fns:
+            fp = os.path.join(dp, fn)
+            try:
+                with open(fp, "r", encoding="utf-8") as f:
+                    mf = json.load(f)
+                ds = []
+                cfg = mf.get("config")
+                if isinstance(cfg, dict) and cfg.get("digest"):
+                    ds.append(cfg["digest"])
+                for ly in mf.get("layers") or []:
+                    if isinstance(ly, dict) and ly.get("digest"):
+                        ds.append(ly["digest"])
+                for d in ds:
+                    m = DIGEST_RE.match(str(d))
+                    if m:
+                        refs.add(m.group(1))
+            except (OSError, ValueError, AttributeError, TypeError):
+                bad += 1
+    return refs, bad
+
+
+def _safe_file(blobs_real, name):
+    """Full path of a regular, non-link file directly inside blobs, else None."""
+    fp = os.path.join(blobs_real, name)
+    try:
+        if os.path.islink(fp) or not os.path.isfile(fp):
+            return None
+        real = os.path.realpath(fp)
+        if os.path.dirname(real) != blobs_real or os.path.basename(real) != name:
+            return None
+        if not (BLOB_RE.match(name) or PART_RE.match(name)):
+            return None
+        return fp
+    except OSError:
+        return None
+
+
+def scan_leftovers():
+    blobs = os.path.join(models_dir(), "blobs")
+    res = {"models_dir": models_dir(), "items": [], "total_bytes": 0, "manifest_errors": 0,
+           "blobs_dir_found": os.path.isdir(blobs)}
+    if not res["blobs_dir_found"]:
+        return res
+    blobs_real = os.path.realpath(blobs)
+    refs, bad = manifest_digests()
+    res["manifest_errors"] = bad
+    names = digest_names()
+    now = time.time()
+    parts, orphans = {}, []
+    for name in os.listdir(blobs_real):
+        fp = _safe_file(blobs_real, name)
+        if not fp:
+            continue
+        try:
+            st = os.stat(fp)
+        except OSError:
+            continue
+        pm = PART_RE.match(name)
+        if pm:
+            g = parts.setdefault(pm.group(1), {"files": [], "size": 0, "mtime": 0})
+            g["files"].append(name)
+            g["size"] += st.st_size
+            g["mtime"] = max(g["mtime"], st.st_mtime)
+            continue
+        bm = BLOB_RE.match(name)
+        if bm and bm.group(1) not in refs and bad == 0:
+            orphans.append((bm.group(1), name, st))
+
+    def item(kind, hx, files, size, mtime):
+        nm = names.get(hx, [])
+        return {"id": "%s:%s" % (kind, hx), "kind": kind, "digest": hx, "short": hx[:12], "models": nm,
+                "model": nm[0] if nm else None, "files": sorted(files), "size": size,
+                "mtime": datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S"),
+                "age_s": max(0, now - mtime), "resumable": kind == "partial" and bool(nm)}
+    for hx, g in parts.items():
+        res["items"].append(item("partial", hx, g["files"], g["size"], g["mtime"]))
+    for hx, name, st in orphans:
+        res["items"].append(item("orphan", hx, [name], st.st_size, st.st_mtime))
+    res["items"].sort(key=lambda i: (i["kind"], i["digest"]))
+    res["total_bytes"] = sum(i["size"] for i in res["items"])
+    res["recent_partial"] = any(i["kind"] == "partial" and i["age_s"] < RECENT_S for i in res["items"])
+    return res
+
+
+def delete_block_reason(scan):
+    """Why deleting is refused right now, or None."""
+    for j in DOWNLOADS.snapshot():
+        if j["status"] in ("queued", "running"):
+            return "A download is active or queued in this panel (%s). Cancel it or wait, then try again." % j["model"]
+    if scan.get("recent_partial"):
+        return ("A partial file was modified in the last %d seconds, so a download from elsewhere "
+                "(for example the ollama command line) may be running. Wait and try again." % RECENT_S)
+    if scan.get("manifest_errors"):
+        return "%d manifest file(s) could not be read, so orphan blobs cannot be told apart safely." % scan["manifest_errors"]
+    return None
+
+
+def get_leftovers():
+    sc = scan_leftovers()
+    sc["blocked"] = delete_block_reason(sc) if sc["items"] or sc["manifest_errors"] else None
+    sc["recent_s"] = RECENT_S
+    return sc
+
+
+def act_leftover_delete(body):
+    if body.get("confirm") is not True:
+        raise PanelError("confirmation required")
+    one = body.get("id")
+    if (one is None) == (body.get("all") is not True):
+        raise PanelError("give either an id or all=true")
+    if one is not None and not (isinstance(one, str) and re.match(r"^(partial|orphan):[0-9a-f]{64}$", one)):
+        raise PanelError("invalid leftover id")
+    with _leftover_lock, DOWNLOADS.cv:  # no pull can be queued while we delete
+        sc = scan_leftovers()
+        why = delete_block_reason(sc)
+        if why:
+            log_activity("leftover-delete", "", "refused: %s" % why)
+            raise PanelError(why, 409)
+        targets = [i for i in sc["items"] if body.get("all") is True or i["id"] == one]
+        if one is not None and not targets:
+            raise PanelError("that leftover is no longer present", 404)
+        blobs_real = os.path.realpath(os.path.join(models_dir(), "blobs"))
+        freed, n, skipped, failed = 0, 0, [], []
+        for it in targets:
+            if it["kind"] == "orphan" and it["age_s"] < RECENT_S:
+                skipped.append(it["short"] + " (modified in the last %d s)" % RECENT_S)
+                continue
+            for name in it["files"]:
+                fp = _safe_file(blobs_real, name)
+                if not fp:
+                    failed.append(name[:20])
+                    continue
+                if it["kind"] == "orphan":  # re-read the manifests right before deleting
+                    refs, bad = manifest_digests()
+                    if bad or it["digest"] in refs:
+                        skipped.append(it["short"] + " (referenced by a manifest)")
+                        continue
+                try:
+                    size = os.path.getsize(fp)
+                    os.remove(fp)
+                except OSError as e:
+                    failed.append("%s: %s" % (name[:20], e))
+                    continue
+                freed += size
+                n += 1
+                log_activity("leftover-delete", it["model"] or "", "%s %s: freed %d bytes" % (it["kind"], name, size))
+        msg = "deleted %d file(s), freed %s" % (n, freed)
+        log_activity("leftover-delete-done", "", "%s; skipped %d, failed %d" % (msg, len(skipped), len(failed)))
+        return {"ok": True, "deleted": n, "freed_bytes": freed, "skipped": skipped, "failed": failed,
+                "message": msg + " bytes"}
+
+
+def act_leftover_resume(body):
+    one = body.get("id")
+    if not (isinstance(one, str) and re.match(r"^partial:[0-9a-f]{64}$", one)):
+        raise PanelError("invalid leftover id")
+    names = digest_names().get(one.split(":")[1], [])
+    if not names:
+        raise PanelError("this partial download is not from this panel, so its model name is unknown; "
+                         "type the name under Download to resume it")
+    name = body.get("model") if body.get("model") in names else names[0]
+    job = DOWNLOADS.add(name)
+    log_activity("pull-queued", name, "job %d (resume from leftovers)" % job.id)
+    return {"ok": True, "job": job.id, "model": name}
 
 
 # --------------------------------------------------------------------------
@@ -967,6 +1186,8 @@ class Handler(BaseHTTPRequestHandler):
             if r == "disk":
                 total = sum(m["size"] for m in list_models())
                 return self._send(200, disk_info(total))
+            if r == "leftovers":
+                return self._send(200, get_leftovers())
             if r == "gpu":
                 return self._send(200, gpu_info())
             if r == "search":
@@ -999,6 +1220,7 @@ class Handler(BaseHTTPRequestHandler):
     ACTIONS = {
         "load": act_load, "unload": act_unload, "delete": act_delete, "pull": act_pull,
         "pull_cancel": act_pull_cancel, "preset_create": act_preset_create,
+        "leftover_delete": act_leftover_delete, "leftover_resume": act_leftover_resume,
         "preset_delete": act_preset_delete, "settings": act_settings, "schedules": act_schedules,
     }
 
@@ -1090,7 +1312,14 @@ def main():
     ap.add_argument("--port", type=int, default=8788)
     ap.add_argument("--ollama", default="http://127.0.0.1:11434")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--models-dir", default=None, help="Ollama models dir (default: OLLAMA_MODELS or ~/.ollama/models)")
+    ap.add_argument("--data-dir", default=None, help="panel state dir (default: ./data)")
     a = ap.parse_args()
+    global DATA_DIR
+    if a.data_dir:
+        DATA_DIR = os.path.abspath(a.data_dir)
+    if a.models_dir:
+        CFG["models_dir"] = os.path.abspath(a.models_dir)
     CFG["port"] = a.port
     CFG["ollama"] = a.ollama.rstrip("/")
     os.makedirs(DATA_DIR, exist_ok=True)
