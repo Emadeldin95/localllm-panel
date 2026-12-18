@@ -524,7 +524,14 @@ def show_model(name):
 # --------------------------------------------------------------------------
 # downloads (pull queue)
 # --------------------------------------------------------------------------
-CANCEL_MSG = "cancelled (the downloaded part is kept; resume or delete it under Leftovers)"
+CANCEL_MSG = ("cancelled (the downloaded part stays under Leftovers, unless Ollama restarts "
+              "without OLLAMA_NOPRUNE=1)")
+# A failed pull is retried after these waits (seconds). A try that made progress resets the count,
+# so a long download on a flaky line keeps going as long as it keeps moving.
+RETRY_WAITS = (15, 30, 60, 120, 240)
+# Ollama errors that a retry cannot fix (bad name, missing tag, no access).
+FATAL_PULL_RE = re.compile(r"not found|does not exist|manifest unknown|unauthorized|invalid model name|"
+                           r"no space left|disk full", re.I)
 
 
 class Job:
@@ -539,6 +546,12 @@ class Job:
         self.resp = None
         self.started = None
         self.finished = None
+        self.retryable = False  # set by _run when the failure is worth another try
+        self.failures = 0       # failed tries in a row without progress
+        self.not_before = 0     # a queued retry waits until this time
+
+    def progress(self):
+        return sum(min(l["completed"], l["total"]) for l in self.layers.values())
 
     def to_dict(self):
         total = sum(l["total"] for l in self.layers.values())
@@ -552,19 +565,82 @@ class Job:
         eta = None
         if speed and speed > 0 and total > done:
             eta = (total - done) / speed
+        retry_in = None
+        if self.status == "queued" and self.not_before:
+            retry_in = max(0, self.not_before - time.time())
         return {"id": self.id, "model": self.model, "status": self.status, "message": self.message,
                 "total": total, "completed": done, "layers": len(self.layers),
-                "speed_bps": speed, "eta_s": eta, "started": self.started, "finished": self.finished}
+                "speed_bps": speed, "eta_s": eta, "started": self.started, "finished": self.finished,
+                "retry_in_s": retry_in, "failures": self.failures}
+
+
+# Keep Windows from going to sleep on idle while a download is queued or running.
+# SetThreadExecutionState is per thread, so only the download worker thread calls it.
+_ES_CONTINUOUS = 0x80000000
+_ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def _set_keep_awake(on):
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        flags = _ES_CONTINUOUS | (_ES_SYSTEM_REQUIRED if on else 0)
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
+    except Exception:
+        return False
 
 
 class Downloads:
-    def __init__(self):
+    """One-at-a-time pull queue. Queued and running jobs are saved to data/downloads.json,
+    so a panel that stops (window closed, crash, reboot) picks them up again on start."""
+
+    def __init__(self, restore=True):
         self.jobs = []
         self.cv = threading.Condition()
         self.seq = 0
+        self.awake = False
+        if restore:
+            self._restore()
         self.thread = threading.Thread(target=self._worker, daemon=True)
         self.thread.start()
 
+    # -- persistence -------------------------------------------------------
+    def _save(self):
+        """Caller holds self.cv."""
+        keep = [{"model": j.model, "status": j.status, "failures": j.failures}
+                for j in self.jobs if j.status in ("queued", "running")]
+        try:
+            save_json("downloads.json", {"jobs": keep})
+        except OSError:
+            pass
+
+    def _restore(self):
+        data = load_json("downloads.json", {})
+        items = data.get("jobs") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return
+        with self.cv:
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                model = it.get("model")
+                if not (isinstance(model, str) and NAME_RE.match(model)):
+                    continue
+                if any(j.model == model for j in self.jobs):
+                    continue
+                self.seq += 1
+                job = Job(self.seq, model)
+                if it.get("status") == "running":
+                    job.message = "resuming (the panel stopped during this download)"
+                    log_activity("pull", model, "interrupted: the panel stopped during the download; resuming")
+                else:
+                    job.message = "queued (restored after the panel restarted)"
+                    log_activity("pull-queued", model, "job %d (restored after the panel restarted)" % job.id)
+                self.jobs.append(job)
+            self._save()
+
+    # -- queue -------------------------------------------------------------
     def add(self, model):
         with self.cv:
             for j in self.jobs:
@@ -576,6 +652,7 @@ class Downloads:
             if len(self.jobs) > 30:
                 self.jobs = [j for j in self.jobs if j.status in ("queued", "running")] + \
                             [j for j in self.jobs if j.status not in ("queued", "running")][-20:]
+            self._save()
             self.cv.notify()
         return job
 
@@ -586,9 +663,10 @@ class Downloads:
                     j.cancel = True
                     if j.status == "queued":
                         j.status = "cancelled"
-                        j.message = "cancelled before start"
+                        j.message = "cancelled before start" if not j.failures else CANCEL_MSG
                         j.finished = time.time()
                     resp = j.resp
+                    self._save()
                     break
             else:
                 raise PanelError("no such active download")
@@ -603,27 +681,60 @@ class Downloads:
         with self.cv:
             return [j.to_dict() for j in self.jobs][-20:]
 
+    def _awake(self, on):
+        """Worker thread only (the Windows call is per thread)."""
+        if on != self.awake:
+            self.awake = on
+            _set_keep_awake(on)
+
     def _next(self):
         with self.cv:
             while True:
+                now = time.time()
+                active = False
                 for j in self.jobs:
                     if j.status == "queued":
-                        j.status = "running"
-                        j.message = "starting"
-                        j.started = time.time()
-                        return j
+                        active = True
+                        if j.not_before <= now:
+                            j.status = "running"
+                            j.message = "starting" if not j.failures else "retrying (try %d)" % (j.failures + 1)
+                            j.started = j.started or now
+                            j.not_before = 0
+                            j.samples.clear()
+                            self._save()
+                            self._awake(True)
+                            return j
+                self._awake(active)
                 self.cv.wait(1.0)
 
     def _worker(self):
         while True:
             job = self._next()
+            before = job.progress()
+            job.retryable = False
             try:
                 self._run(job)
             except Exception as e:  # keep the worker alive no matter what
                 if job.status == "running":
                     job.status = "error"
                     job.message = "internal error: %s" % e
-            job.finished = job.finished or time.time()
+            with self.cv:
+                if job.status == "error" and job.retryable and not job.cancel:
+                    if job.progress() > before:
+                        job.failures = 0  # it was moving: start the count again
+                    if job.failures < len(RETRY_WAITS):
+                        wait = RETRY_WAITS[job.failures]
+                        job.failures += 1
+                        reason = job.message
+                        job.status = "queued"
+                        job.not_before = time.time() + wait
+                        job.message = "retry %d/%d in %ds after: %s" % (job.failures, len(RETRY_WAITS), wait, reason)
+                        self._save()
+                        log_activity("pull-retry", job.model, job.message)
+                        continue
+                    job.message = "gave up after %d tries: %s" % (job.failures + 1, job.message)
+                job.finished = job.finished or time.time()
+                self._save()
             log_activity("pull", job.model, "%s: %s" % (job.status, job.message))
 
     def _run(self, job):
@@ -631,9 +742,11 @@ class Downloads:
             resp = oll_stream("/api/pull", {"model": job.model, "stream": True}, timeout=120)
         except OllamaDown as e:
             job.status, job.message = "error", "Ollama unreachable: %s" % e
+            job.retryable = True
             return
         except PanelError as e:
             job.status, job.message = "error", str(e)
+            job.retryable = getattr(e, "status", 400) >= 500 and not FATAL_PULL_RE.search(str(e))
             return
         job.resp = resp
         try:
@@ -646,6 +759,7 @@ class Downloads:
                     continue
                 if ev.get("error"):
                     job.status, job.message = "error", str(ev["error"])
+                    job.retryable = not FATAL_PULL_RE.search(job.message)
                     return
                 st = ev.get("status", "")
                 job.message = st
@@ -663,11 +777,13 @@ class Downloads:
                 job.status, job.message = "cancelled", CANCEL_MSG
             elif job.status == "running":
                 job.status, job.message = "error", "stream ended before success"
+                job.retryable = True
         except (OSError, ValueError) as e:
             if job.cancel:
                 job.status, job.message = "cancelled", CANCEL_MSG
             else:
                 job.status, job.message = "error", "connection error: %s" % e
+                job.retryable = True
         finally:
             try:
                 resp.close()
@@ -1106,12 +1222,73 @@ def act_schedules(body):
 
 
 # --------------------------------------------------------------------------
+# OLLAMA_NOPRUNE: without it, Ollama deletes unfinished downloads and unused
+# blobs every time its server starts (images.go "total unused blobs removed").
+# --------------------------------------------------------------------------
+_noprune_cache = {"t": 0, "v": None}
+_TRUE_RE = re.compile(r"^(1|t|true|y|yes|on)$", re.I)
+
+
+def _env_flag(v):
+    return bool(v) and bool(_TRUE_RE.match(str(v).strip()))
+
+
+def _noprune_configured():
+    """Is OLLAMA_NOPRUNE set for processes started from now on (this process, or the
+    Windows user/system environment)?"""
+    if _env_flag(os.environ.get("OLLAMA_NOPRUNE")):
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        import winreg
+        for root, sub in ((winreg.HKEY_CURRENT_USER, r"Environment"),
+                          (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+            try:
+                with winreg.OpenKey(root, sub) as k:
+                    if _env_flag(winreg.QueryValueEx(k, "OLLAMA_NOPRUNE")[0]):
+                        return True
+            except OSError:
+                pass
+    except ImportError:
+        pass
+    return False
+
+
+def _noprune_active():
+    """What the running Ollama server uses, read from the "server config" line it logs on
+    start (Windows: %LOCALAPPDATA%\\Ollama\\server.log). None when that cannot be read."""
+    base = os.environ.get("LOCALAPPDATA")
+    if os.name != "nt" or not base:
+        return None
+    try:
+        with open(os.path.join(base, "Ollama", "server.log"), "r", encoding="utf-8", errors="replace") as f:
+            head = f.read(512 * 1024)
+    except OSError:
+        return None
+    m = None
+    for m in re.finditer(r"OLLAMA_NOPRUNE:([^\s\]]*)", head):
+        pass
+    if m is None:
+        return None
+    return _env_flag(m.group(1))
+
+
+def noprune_state():
+    now = time.time()
+    if _noprune_cache["v"] is None or now - _noprune_cache["t"] > 30:
+        _noprune_cache["v"] = {"active": _noprune_active(), "configured": _noprune_configured()}
+        _noprune_cache["t"] = now
+    return _noprune_cache["v"]
+
+
+# --------------------------------------------------------------------------
 # status
 # --------------------------------------------------------------------------
 def status():
     st = {"now": time.time(), "ollama_url": CFG["ollama"], "models_dir": models_dir(),
           "panel_version": "0.1", "guard": guard_state(), "settings": get_settings(),
-          "downloads": DOWNLOADS.snapshot(), "gpu": gpu_info()}
+          "downloads": DOWNLOADS.snapshot(), "gpu": gpu_info(), "noprune": noprune_state()}
     try:
         code, v = oll("GET", "/api/version", timeout=4)
         st["ollama"] = {"up": code == 200, "version": v.get("version") if isinstance(v, dict) else None}

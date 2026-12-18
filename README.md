@@ -26,8 +26,9 @@ Or double-click `run_panel.bat`. Needs Python 3.12+. Ollama must be running
   (delete needs the exact name typed). Load uses the default keep_alive shown above the table.
 - **Download tab**: a queue (one download at a time) with progress, speed, ETA and a Cancel
   button on every running or queued download (queued: removes it from the queue). Cancel
-  only stops the pull and never deletes files: the downloaded part is kept so it can be
-  resumed (pull the name again, or Resume under Leftovers) or deleted.
+  only stops the pull and never deletes files: the downloaded part stays so it can be
+  resumed (pull the name again, or Resume under Leftovers) or deleted. See "Download
+  stability" below for restarts, retries, sleep and `OLLAMA_NOPRUNE`.
 - **Leftovers** (Download tab): lists partial downloads (`blobs/sha256-<64 hex>-partial` and
   `-partial-<n>`, grouped per digest) and orphan blobs (complete `sha256-<64 hex>` files that
   no manifest under `manifests/` references). Per item: model name, short digest, kind, size
@@ -88,6 +89,29 @@ size comes from the listing (decimal GB, converted).
 - Local only: no accounts, no API keys. The only outside traffic is the ollama.com page
   fetch for the Marketplace (User-Agent `ollama-panel/0.1`), cached 30 minutes in memory.
 
+### Download stability
+
+A pull is an HTTP stream from the panel to Ollama: if the panel stops, Ollama stops the
+pull. So the panel does the following:
+
+- **Saved queue**: queued and running downloads are kept in `data/downloads.json`. When the
+  panel starts it queues them again; Ollama continues from the part already on disk. A
+  download that was running when the panel stopped is logged as "interrupted".
+- **Retries**: a dropped connection, a stream that ends early, Ollama being unreachable, or
+  an Ollama download error is retried after 15, 30, 60, 120 and 240 s (shown as "retrying"
+  with a countdown). A try that made progress resets the count. Errors a retry cannot fix
+  (model or tag not found, unauthorized, disk full) are not retried. Cancel stops retries.
+- **No idle sleep (Windows)**: while a download is queued or running the panel asks Windows
+  not to sleep on idle (`SetThreadExecutionState`). Closing the lid, choosing Sleep, or
+  shutting down still stop it; the saved queue resumes it next time.
+- **`OLLAMA_NOPRUNE`**: unless this is set, the Ollama server deletes unfinished downloads
+  and every blob no model uses each time it starts ("total unused blobs removed" in its
+  log), so an interrupted download is lost if Ollama restarts before it resumes. The panel
+  reads the value the running server logged (`%LOCALAPPDATA%\Ollama\server.log`) and the
+  user/system environment, and the Download tab shows a warning when it is off or set but
+  not yet picked up. Fix: `setx OLLAMA_NOPRUNE 1`, then quit Ollama from the tray icon and
+  start it again. Leftovers then grow until you delete them on the Leftovers panel.
+
 ### Leftover delete rules
 
 Only files whose name matches the strict patterns above, as regular files directly inside
@@ -116,4 +140,5 @@ browser; the rest of the panel is unaffected. Fix the parsers `parse_search` and
 - `static/index.html` - the page (inline CSS and vanilla JS)
 - `run_panel.bat` - launcher
 - `data/` - local state (git-ignored): `presets.json`, `schedules.json`, `settings.json`,
-  `activity.jsonl`, `pulls.json` (digests seen per pulled model, for naming leftovers)
+  `activity.jsonl`, `pulls.json` (digests seen per pulled model, for naming leftovers),
+  `downloads.json` (queued and running downloads, restored on start)
