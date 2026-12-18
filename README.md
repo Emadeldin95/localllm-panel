@@ -24,6 +24,11 @@ python localllm_panel.py
 
 The panel opens at <http://127.0.0.1:8788/>. On Windows you can also double-click `run_panel.bat`.
 
+If Ollama isn't running, the page asks whether to start it, and the red banner keeps a
+**Start Ollama** button. The panel starts it the way the Start menu does (the Ollama tray app on
+Windows, otherwise `ollama serve`). Ollama runs separately from the panel, so it keeps running
+after you close the panel. This only works when Ollama is on the same PC.
+
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--port N` | `8788` | Port the panel listens on |

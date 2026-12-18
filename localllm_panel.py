@@ -1214,6 +1214,79 @@ def act_settings(body):
     return {"ok": True, "settings": s}
 
 
+# --------------------------------------------------------------------------
+# starting Ollama from the panel (only when it is local and not running)
+# --------------------------------------------------------------------------
+_start_lock = threading.Lock()
+
+
+def ollama_is_local():
+    host = (urllib.parse.urlsplit(CFG["ollama"]).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def ollama_launcher():
+    """How to start Ollama here: (argv, label), or None if it cannot be found.
+    Windows prefers the tray app (it starts the server itself, as the Start menu does)."""
+    if not ollama_is_local():
+        return None
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA")
+        if base:
+            app = os.path.join(base, "Programs", "Ollama", "ollama app.exe")
+            if os.path.isfile(app):
+                return [app], "Ollama app"
+    exe = shutil.which("ollama")
+    if exe:
+        return [exe, "serve"], "ollama serve"
+    return None
+
+
+def ollama_up_now():
+    try:
+        return oll("GET", "/api/version", timeout=3)[0] == 200
+    except OllamaDown:
+        return False
+
+
+def act_ollama_start(body):
+    if not _start_lock.acquire(blocking=False):
+        raise PanelError("Ollama is already being started", 409)
+    try:
+        if ollama_up_now():
+            return {"ok": True, "message": "Ollama is already running"}
+        how = ollama_launcher()
+        if not how:
+            raise PanelError("cannot start Ollama from here: " + (
+                "it is not on this PC (%s)" % CFG["ollama"] if not ollama_is_local()
+                else "Ollama was not found; start it yourself"))
+        argv, label = how
+        kw = {"cwd": os.path.expanduser("~"), "stdin": subprocess.DEVNULL,
+              "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "close_fds": True}
+        if os.name == "nt":
+            # Own process group, no console: it keeps running when the panel closes,
+            # and its working folder is the home folder, so it never locks this project.
+            kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        else:
+            kw["start_new_session"] = True
+        try:
+            subprocess.Popen(argv, **kw)
+        except OSError as e:
+            log_activity("ollama_start", "", "error: %s" % e)
+            raise PanelError("could not start Ollama: %s" % e, 500)
+        t0 = time.time()
+        while time.time() - t0 < 30:
+            time.sleep(1)
+            if ollama_up_now():
+                res = "started (%s) in %.0fs" % (label, time.time() - t0)
+                log_activity("ollama_start", "", res)
+                return {"ok": True, "message": "Ollama " + res}
+        log_activity("ollama_start", "", "launched (%s), not answering after 30s" % label)
+        raise PanelError("Ollama was launched but is not answering yet; try Retry in a moment", 504)
+    finally:
+        _start_lock.release()
+
+
 def act_schedules(body):
     items = clean_schedules(body.get("schedules"))
     save_json("schedules.json", items)
@@ -1306,7 +1379,10 @@ def status():
         st["running"] = running
         st["ps_supported"] = code == 200
     except OllamaDown as e:
-        st["ollama"] = {"up": False, "version": None, "error": str(e)}
+        how = ollama_launcher()
+        st["ollama"] = {"up": False, "version": None, "error": str(e),
+                        "can_start": bool(how), "start_how": how[1] if how else None,
+                        "local": ollama_is_local()}
         st["running"] = []
     return st
 
@@ -1399,6 +1475,7 @@ class Handler(BaseHTTPRequestHandler):
         "pull_cancel": act_pull_cancel, "preset_create": act_preset_create,
         "leftover_delete": act_leftover_delete, "leftover_resume": act_leftover_resume,
         "preset_delete": act_preset_delete, "settings": act_settings, "schedules": act_schedules,
+        "ollama_start": act_ollama_start,
     }
 
     def do_POST(self):
@@ -1507,6 +1584,9 @@ def main():
     srv.daemon_threads = True
     url = "http://127.0.0.1:%d/" % a.port
     print("LocalLLM Panel on %s (Ollama at %s). Ctrl+C to stop." % (url, CFG["ollama"]))
+    if not ollama_up_now():
+        print("Ollama is not running. The page offers a Start Ollama button." if ollama_launcher()
+              else "Ollama is not running. Start it, then press Retry on the page.")
     sys.stdout.flush()
     if not a.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
