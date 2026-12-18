@@ -95,7 +95,8 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
 <div class="sec" id="s-dl">
   <div class="panel"><h2>Download (pull)</h2>
     <div class="row"><input id="dl-name" size="34" placeholder="e.g. qwen3:14b"> <button class="pri" onclick="startPull($('dl-name').value)">Add to queue</button>
-      <span class="mu small">Downloads run one at a time. Cancel only stops the pull: the downloaded part is always kept, so you can resume or delete it under Leftovers.</span></div>
+      <span class="mu small">Downloads run one at a time. They survive a panel restart (they resume on start), a dropped connection is retried automatically, and the PC is kept from sleeping while one runs. Cancel only stops the pull: the downloaded part stays under Leftovers.</span></div>
+    <div class="small" id="dl-prune" style="display:none;margin:4px 0;padding:6px 8px;border:1px solid var(--bd);border-radius:6px"></div>
     <div class="scroll h-s" id="dl-list"></div>
   </div>
   <div class="panel"><h2>Leftovers (partial downloads and unused blobs)</h2>
@@ -382,15 +383,26 @@ function startPull(name){
   if(!guardOk('Pulling '+name+' (disk and network heavy, GPU unaffected, but check anyway)'))return;
   post('pull',{model:name}).then(function(){toast('queued '+name);$('dl-name').value='';showTab('dl');poll();}).catch(function(e){toast(e.message,1);});
 }
-function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelled - the downloaded part is kept (see Leftovers)');poll();setTimeout(loadLeftovers,1500);}).catch(function(e){toast(e.message,1);});}
+function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelled - the downloaded part stays under Leftovers');poll();setTimeout(loadLeftovers,1500);}).catch(function(e){toast(e.message,1);});}
+function renderPruneNote(){
+  var n=ST&&ST.noprune,el=$('dl-prune'),t='';
+  if(n&&n.active===false)t=n.configured
+    ?'Ollama is still running with its startup cleanup on: OLLAMA_NOPRUNE=1 is set, but Ollama started before it was. Quit Ollama (tray icon) and start it again, or it will delete unfinished downloads the next time it starts.'
+    :'OLLAMA_NOPRUNE is not set: every time Ollama starts, it deletes unfinished downloads and unused blobs, so a download cut off before an Ollama restart starts over from zero. To keep them, run  setx OLLAMA_NOPRUNE 1  then quit Ollama (tray icon) and start it again.';
+  else if(n&&n.active==null&&!n.configured)t='OLLAMA_NOPRUNE does not look set: if it is not, Ollama deletes unfinished downloads every time it starts. To keep them, set OLLAMA_NOPRUNE=1 for Ollama and restart it.';
+  el.style.display=t?'block':'none';el.textContent=t;
+}
 function renderDownloads(){
+  renderPruneNote();
   var d=(ST&&ST.downloads)||[],h='';
   d.slice().reverse().forEach(function(j){
     var pct=j.total?Math.min(100,100*j.completed/j.total):0,active=j.status==='running'||j.status==='queued';
-    h+='<div style="padding:8px 10px;border-bottom:1px solid var(--bd)"><div class="row" style="margin:0"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+j.status+'</span>'
-     +(active?'<button class="dan" onclick="cancelPull('+j.id+')" title="Cancel - the downloaded part is kept; resume or delete it under Leftovers">'+(j.status==='queued'?'Cancel (remove from queue)':'Cancel')+'</button> <span class="small mu">the downloaded part is kept</span>':'')+'</div>'
+    var waiting=j.status==='queued'&&j.retry_in_s!=null,label=waiting?'retrying':j.status;
+    var msg=waiting?j.message.replace(/ in \d+s after:/,' in '+Math.ceil(j.retry_in_s)+'s after:'):j.message;
+    h+='<div style="padding:8px 10px;border-bottom:1px solid var(--bd)"><div class="row" style="margin:0"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+label+'</span>'
+     +(active?'<button class="dan" onclick="cancelPull('+j.id+')" title="Cancel - the downloaded part stays under Leftovers, where you can resume or delete it">'+(j.status==='queued'&&!waiting?'Cancel (remove from queue)':'Cancel')+'</button> <span class="small mu">the downloaded part stays under Leftovers</span>':'')+'</div>'
      +'<div class="bar '+(j.status==='done'?'green':'')+'" style="width:100%;margin:5px 0"><i style="width:'+pct.toFixed(1)+'%"></i></div>'
-     +'<div class="small mu">'+esc(j.message)+(j.total?' | '+bytes(j.completed)+' / '+bytes(j.total)+' ('+pct.toFixed(1)+'%) over '+j.layers+' layers':'')+(j.speed_bps?' | '+bytes(j.speed_bps)+'/s | ETA '+dur(j.eta_s):'')+'</div></div>';
+     +'<div class="small mu">'+esc(msg)+(j.total?' | '+bytes(j.completed)+' / '+bytes(j.total)+' ('+pct.toFixed(1)+'%) over '+j.layers+' layers':'')+(j.speed_bps?' | '+bytes(j.speed_bps)+'/s | ETA '+dur(j.eta_s):'')+'</div></div>';
   });
   $('dl-list').innerHTML=h||'<div class="mu" style="padding:10px">No downloads yet.</div>';
 }
