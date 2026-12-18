@@ -48,6 +48,8 @@ textarea{width:100%;resize:vertical}
 .badge{padding:1px 8px;border-radius:9px;font-size:12px;font-weight:600}
 .b-fits{background:#12381d;color:var(--ok)}.b-tight{background:#46350a;color:var(--wa)}
 .b-spills{background:#4a1a1a;color:var(--er)}.b-unknown{background:var(--p2);color:var(--mu)}
+.b-busy{background:#26304a;color:#aac4ff}
+button.tg{min-width:64px}
 .chip{cursor:pointer;border:1px solid transparent;padding:1px 8px;font-size:12px}.chip.on{border-color:var(--ac);background:#1f4f86;color:#fff}
 .cap{display:inline-block;padding:0 6px;margin-right:3px;border-radius:4px;background:#26304a;color:#aac4ff;font-size:11px}
 pre{background:#0f1218;border:1px solid var(--bd);border-radius:6px;padding:8px;margin:4px 0 10px;white-space:pre-wrap;word-break:break-word;font:12px/1.4 Consolas,monospace}
@@ -87,7 +89,7 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
     <div class="row"><button onclick="loadModels()">Refresh</button>
       <span class="mu small">Fits GPU: weights + ~1.5 GiB (8k context) vs total VRAM. Load uses keep_alive</span>
       <input id="ka" size="6" title="default keep_alive: 5m, 1h, 0, -1"> <button onclick="saveKeepAlive()">Save default</button></div>
-    <div class="scroll h-main"><table><thead><tr><th>Name</th><th>Family</th><th>Params</th><th>Quant</th><th>Disk</th><th>Modified</th><th>Context</th><th>GPU fit</th><th>Actions</th></tr></thead><tbody id="mod-body"></tbody></table></div>
+    <div class="scroll h-main"><table><thead><tr><th>Name</th><th>Family</th><th>Params</th><th>Quant</th><th>Disk</th><th>Modified</th><th>Context</th><th>GPU fit</th><th>Status</th><th>Actions</th></tr></thead><tbody id="mod-body"></tbody></table></div>
   </div>
 </div>
 
@@ -311,7 +313,10 @@ function poll(){
     $('h-state').textContent='panel unreachable';$('h-state').className='pill bad';
   });
 }
-var lastDlKey='';
+var lastDlKey='',lastRunKey='',BUSY={};
+function runNames(){var o={};((ST&&ST.running)||[]).forEach(function(m){o[m.name]=m;});return o;}
+function runKey(){return Object.keys(runNames()).sort().join('|');}
+function modState(n){if(BUSY[n])return BUSY[n];return runNames()[n]?'loaded':'idle';}
 function runExp(m){if(!m.expires_at)return null;var t=Date.parse(m.expires_at);return isNaN(t)?null:(t-Date.now())/1000;}
 function renderRunning(){
   var h='',rows=tsOrder('run',(ST&&ST.running)||[]);
@@ -336,6 +341,7 @@ function renderStatus(){
     $('h-gpu').innerHTML='GPU '+esc(x.name)+': <span class="bar '+(pct>90?'red':pct>75?'warn':'')+'"><i style="width:'+pct.toFixed(0)+'%"></i></span> '+(x.mem_used_mib/1024).toFixed(1)+'/'+(x.mem_total_mib/1024).toFixed(1)+' GiB, '+x.util_pct+'% util, '+x.temp_c+' C';
   } else $('h-gpu').innerHTML='<span class="mu">GPU: '+esc((gp&&gp.error)||'n/a')+'</span>';
   renderRunning();
+  var rk=runKey();if(rk!==lastRunKey){lastRunKey=rk;if(MODELS.length)renderModels();}
   var dk=JSON.stringify(s.downloads.map(function(j){return [j.id,j.status];}));
   if($('s-dl').className.indexOf('on')>=0)renderDownloads();
   if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if($('s-dl').className.indexOf('on')>=0)loadLeftovers();if(done&&$('s-models').className.indexOf('on')>=0)loadModels();}
@@ -345,23 +351,38 @@ function renderStatus(){
 
 /* ---------- models ---------- */
 function loadModels(){
-  return api('models').then(function(r){MODELS=r.models;renderModels();fillSelects();}).catch(function(e){$('mod-body').innerHTML='<tr><td colspan="9" class="mu">'+esc(e.message)+'</td></tr>';});
+  return api('models').then(function(r){MODELS=r.models;renderModels();fillSelects();}).catch(function(e){$('mod-body').innerHTML='<tr><td colspan="10" class="mu">'+esc(e.message)+'</td></tr>';});
 }
 function renderModels(){
   var h='';
   tsOrder('mod',MODELS).forEach(function(o){var m=o.r;
     var n=esc(m.name);
-    h+='<tr><td>'+n+(m.preset_of?' <span class="cap">preset of '+esc(m.preset_of)+'</span>':'')+'</td><td>'+esc(m.family||'-')+'</td><td>'+esc(m.parameter_size||'-')+'</td><td>'+esc(m.quantization||'-')+'</td><td>'+gb(m.size)+'</td><td>'+esc((m.modified_at||'').slice(0,16).replace('T',' '))+'</td><td>'+(m.context_length||'-')+'</td><td>'+fitsBadge(m.fits)+'</td><td>'
-     +'<button onclick="loadModel(\''+n+'\')">Load</button> <button onclick="unloadModel(\''+n+'\')">Unload</button> <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
+    h+='<tr><td>'+n+(m.preset_of?' <span class="cap">preset of '+esc(m.preset_of)+'</span>':'')+'</td><td>'+esc(m.family||'-')+'</td><td>'+esc(m.parameter_size||'-')+'</td><td>'+esc(m.quantization||'-')+'</td><td>'+gb(m.size)+'</td><td>'+esc((m.modified_at||'').slice(0,16).replace('T',' '))+'</td><td>'+(m.context_length||'-')+'</td><td>'+fitsBadge(m.fits)+'</td><td>'+stateBadge(m.name)+'</td><td>'
+     +toggleBtn(m.name)+' <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
   });
-  setBody('mod-body',h||'<tr><td colspan="9" class="mu">No models installed.</td></tr>');
+  setBody('mod-body',h||'<tr><td colspan="10" class="mu">No models installed.</td></tr>');
 }
+function stateBadge(n){var s=modState(n);
+  if(s==='loaded'){var m=runNames()[n],p=m.gpu_pct;return '<span class="badge b-fits" title="In memory'+(p!=null?': '+p+'% on GPU':'')+'">Loaded</span>';}
+  if(s==='loading')return '<span class="badge b-busy">Loading...</span>';
+  if(s==='unloading')return '<span class="badge b-busy">Unloading...</span>';
+  return '<span class="badge b-unknown">Not loaded</span>';}
+function toggleBtn(n){var s=modState(n),q=esc(n);
+  if(s==='loading'||s==='unloading')return '<button class="tg" disabled>'+(s==='loading'?'Loading...':'Unloading...')+'</button>';
+  if(s==='loaded')return '<button class="tg" onclick="unloadModel(\''+q+'\')" title="Free its memory now">Unload</button>';
+  return '<button class="tg pri" onclick="loadModel(\''+q+'\')" title="Load it into memory now">Load</button>';}
+function setBusy(n,v){if(v)BUSY[n]=v;else delete BUSY[n];if(MODELS.length)renderModels();}
 function loadModel(n){
+  if(BUSY[n])return;
   if(!guardOk('Loading '+n))return;
-  toast('Loading '+n+' ...');
-  post('load',{model:n}).then(function(r){toast(n+': '+r.message);poll();}).catch(function(e){toast(e.message,1);});
+  setBusy(n,'loading');
+  post('load',{model:n}).then(function(r){toast(n+': '+r.message);}).catch(function(e){toast(e.message,1);}).then(function(){return poll();}).then(function(){setBusy(n,null);});
 }
-function unloadModel(n){post('unload',{model:n}).then(function(){toast(n+' unloaded');poll();}).catch(function(e){toast(e.message,1);});}
+function unloadModel(n){
+  if(BUSY[n])return;
+  setBusy(n,'unloading');
+  post('unload',{model:n}).then(function(){toast(n+' unloaded');}).catch(function(e){toast(e.message,1);}).then(function(){return poll();}).then(function(){setBusy(n,null);});
+}
 function delModel(n){
   var t=prompt('This permanently deletes '+n+' from disk.\nType the exact model name to confirm:');
   if(t===null)return;
@@ -650,7 +671,7 @@ function renderActivity(){var h='';tsOrder('ac',ACT).forEach(function(o){var a=o
 
 /* ---------- table sort setup ---------- */
 tsInit('run','run-body',[function(m){return m.name;},function(m){return m.size;},function(m){return m.gpu_pct;},function(m){return m.context_length;},runExp,null],renderRunning);
-tsInit('mod','mod-body',[function(m){return m.name;},function(m){return m.family;},function(m){var p=mkParams(m.parameter_size||'');return p==null?m.parameter_size:p;},function(m){return m.quantization;},function(m){return m.size;},function(m){return tsDate(m.modified_at);},function(m){return m.context_length;},function(m){return tsFitRank(m.fits);},null],renderModels);
+tsInit('mod','mod-body',[function(m){return m.name;},function(m){return m.family;},function(m){var p=mkParams(m.parameter_size||'');return p==null?m.parameter_size:p;},function(m){return m.quantization;},function(m){return m.size;},function(m){return tsDate(m.modified_at);},function(m){return m.context_length;},function(m){return tsFitRank(m.fits);},function(m){var s=modState(m.name);return s==='loaded'?0:(s==='idle'?2:1);},null],renderModels);
 tsInit('tg','tg-body',[function(t){return t.name;},function(t){return t.size_bytes;},function(t){return mkNum(t.context);},function(t){return t.input;},function(t){return tsFitRank(t.fits);},null],renderTags);
 tsInit('pr','pr-body',[function(o){return o.k;},function(o){return o.p.base;},function(o){return JSON.stringify(o.p.parameters||{});},function(o){return tsDate(o.p.created);},null],renderPresets);
 tsInit('sc','sc-body',[function(s){return s.name;},function(s){return tsNum(s.minute);},function(s){return tsNum(s.window_min);},null],renderSched);

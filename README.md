@@ -22,7 +22,8 @@ Or double-click `run_panel.bat`. Needs Python 3.12+. Ollama must be running
 - **Running now** (`/api/ps`): size, % on GPU vs CPU (warns if not 100% GPU), context,
   countdown to unload, Unload button.
 - **Models tab**: name, family, parameters, quantisation, disk size, modified date,
-  context length, a "fits GPU" badge, and Load / Unload / Re-pull / Details / Delete
+  context length, a "fits GPU" badge, a Status column (Loaded / Not loaded / Loading...),
+  and one Load-or-Unload button that follows that status, plus Re-pull / Details / Delete
   (delete needs the exact name typed). Load uses the default keep_alive shown above the table.
 - **Download tab**: a queue (one download at a time) with progress, speed, ETA and a Cancel
   button on every running or queued download (queued: removes it from the queue). Cancel
