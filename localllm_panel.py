@@ -1,9 +1,9 @@
 #!/usr/bin/env python
-"""Ollama Panel - a local web control panel for Ollama.
+"""LocalLLM Panel - a local web control panel for Ollama.
 
 Standard library only. Binds 127.0.0.1. See README.md.
 
-    python ollama_panel.py [--port 8788] [--ollama http://127.0.0.1:11434] [--no-browser]
+    python localllm_panel.py [--port 8788] [--ollama http://127.0.0.1:11434] [--no-browser]
                            [--models-dir DIR] [--data-dir DIR]
 """
 import argparse
@@ -27,7 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
 STATIC_DIR = os.path.join(HERE, "static")
-USER_AGENT = "ollama-panel/0.1"
+USER_AGENT = "localllm-panel/0.1"
 MARKET_TTL = 30 * 60
 KV_GIB = 1.5  # extra memory assumed for ~8k context (KV cache + buffers), in GiB
 
@@ -1315,7 +1315,7 @@ def status():
 # HTTP layer
 # --------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "OllamaPanel/0.1"
+    server_version = "LocalLLMPanel/0.1"
 
     def log_message(self, fmt, *args):
         pass
@@ -1506,7 +1506,7 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True
     url = "http://127.0.0.1:%d/" % a.port
-    print("Ollama Panel on %s (Ollama at %s). Ctrl+C to stop." % (url, CFG["ollama"]))
+    print("LocalLLM Panel on %s (Ollama at %s). Ctrl+C to stop." % (url, CFG["ollama"]))
     sys.stdout.flush()
     if not a.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
