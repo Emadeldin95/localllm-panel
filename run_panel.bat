@@ -1,3 +1,3 @@
 @echo off
-python "%~dp0ollama_panel.py"
+python "%~dp0localllm_panel.py"
 pause

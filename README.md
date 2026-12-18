@@ -1,4 +1,4 @@
-# Ollama Panel
+# LocalLLM Panel
 
 **A local web control panel for [Ollama](https://ollama.com).** Manage your models, watch the GPU,
 browse and download from the Ollama library, build per-app presets, test models side by side, and
@@ -19,7 +19,7 @@ stay out of the way of other apps that use the GPU on a schedule.
 You need Python 3.12 or later and a running Ollama server (default `http://127.0.0.1:11434`).
 
 ```bash
-python ollama_panel.py
+python localllm_panel.py
 ```
 
 The panel opens at <http://127.0.0.1:8788/>. On Windows you can also double-click `run_panel.bat`.
@@ -134,7 +134,7 @@ against the source offline, so if a future Ollama renames these files, update `P
 - Every call that changes something must be a `POST` with a JSON body and the header `X-Panel: 1`.
   Requests from another origin are rejected.
 - No accounts and no API keys. The only outside traffic is the Marketplace reading ollama.com
-  pages (User-Agent `ollama-panel/0.1`, cached for 30 minutes).
+  pages (User-Agent `localllm-panel/0.1`, cached for 30 minutes).
 
 > [!WARNING]
 > Loading, chatting and comparing push out whatever is already on the GPU, and deleting a model is
@@ -149,7 +149,7 @@ Ollama has no public search API, so the Marketplace reads the HTML of `ollama.co
 `ollama.com/library?sort=popular|newest` and `ollama.com/library/<name>/tags`. The parsers use
 regular expressions written against the site as it looked on 2026-12-16. If ollama.com changes its
 layout, the Marketplace shows "could not parse" with a link to the page, and the rest of the panel
-keeps working. To fix it, update `parse_search` and `parse_tags` in `ollama_panel.py`. You can
+keeps working. To fix it, update `parse_search` and `parse_tags` in `localllm_panel.py`. You can
 always type a model name directly on the Download tab.
 
 ---
@@ -157,7 +157,7 @@ always type a model name directly on the Download tab.
 ## Project layout
 
 ```text
-ollama_panel.py     Server, Ollama and ollama.com clients, JSON API under /api/panel/...
+localllm_panel.py   Server, Ollama and ollama.com clients, JSON API under /api/panel/...
 static/index.html   The page (inline CSS and vanilla JS)
 run_panel.bat       Windows launcher
 data/               Local state, git-ignored:
@@ -168,3 +168,10 @@ data/               Local state, git-ignored:
   pulls.json          digests seen per pulled model, for naming leftovers
   downloads.json      queued and running downloads, restored on start
 ```
+
+---
+
+## Disclaimer
+
+LocalLLM Panel is an independent project. It is not affiliated with, endorsed by or sponsored by
+Ollama. "Ollama" is used here only to say which software this panel works with.
