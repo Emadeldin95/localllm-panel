@@ -10,12 +10,14 @@ import argparse
 import collections
 import datetime
 import html as htmllib
+import http.client
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -27,11 +29,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(HERE, "data")
 STATIC_DIR = os.path.join(HERE, "static")
-USER_AGENT = "localllm-panel/0.1"
+VERSION = "0.2.1"
+USER_AGENT = "localllm-panel/" + VERSION
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 MARKET_TTL = 30 * 60
 KV_GIB = 1.5  # extra memory assumed for ~8k context (KV cache + buffers), in GiB
 
-CFG = {"ollama": "http://127.0.0.1:11434", "port": 8788, "models_dir": None}
+CFG = {"ollama": DEFAULT_OLLAMA_URL, "port": 8788, "models_dir": None}
 
 # Ollama is local: never go through a system proxy for it.
 _LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -75,7 +79,6 @@ def save_json(name, obj):
 
 
 DEFAULT_SETTINGS = {"keep_alive": "5m"}
-DEFAULT_SCHEDULES = [{"name": "MyApp", "minute": 5, "window_min": 10}]
 
 
 def get_settings():
@@ -85,11 +88,8 @@ def get_settings():
 
 
 def get_schedules():
-    s = load_json("schedules.json", None)
-    if not isinstance(s, list):
-        s = [dict(x) for x in DEFAULT_SCHEDULES]
-        save_json("schedules.json", s)
-    return s
+    schedules = load_json("schedules.json", [])
+    return schedules if isinstance(schedules, list) else []
 
 
 # --------------------------------------------------------------------------
@@ -141,11 +141,11 @@ def _parse(raw):
         return {"raw": raw.decode("utf-8", "replace")[:500]}
 
 
-def oll(method, path, body=None, timeout=30):
+def oll(method, path, body=None, timeout=30, *, endpoint=None):
     """Call Ollama. Returns (status, obj). Raises OllamaDown if unreachable."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
-    req = urllib.request.Request(CFG["ollama"] + path, data=data, method=method, headers=headers)
+    req = urllib.request.Request((endpoint or CFG["ollama"]) + path, data=data, method=method, headers=headers)
     try:
         with _LOCAL_OPENER.open(req, timeout=timeout) as r:
             return r.status, _parse(r.read())
@@ -277,7 +277,7 @@ def disk_info(models_total):
 # --------------------------------------------------------------------------
 # marketplace (ollama.com scraping) - defensive, cached
 # --------------------------------------------------------------------------
-_market_cache = {}
+_market_cache = collections.OrderedDict()
 _market_lock = threading.Lock()
 
 
@@ -287,15 +287,29 @@ def fetch_page(url):
         return r.read().decode("utf-8", "replace")
 
 
-def cached(key, fn):
+def cached(key, fn, refresh=False):
+    """Cache successful responses; retry failures on the next request."""
     with _market_lock:
         hit = _market_cache.get(key)
-        if hit and time.time() - hit[0] < MARKET_TTL:
-            return dict(hit[1], cached=True)
+        if hit and not refresh and time.time() - hit[0] < MARKET_TTL:
+            _market_cache.move_to_end(key)
+            return dict(hit[1], cached=True, stale=False)
     val = fn()
+    if val.get("ok"):
+        with _market_lock:
+            _market_cache[key] = (time.time(), val)
+            _market_cache.move_to_end(key)
+            if len(_market_cache) > 256:
+                _market_cache.popitem(last=False)
+        return dict(val, cached=False, stale=False)
+    # A concurrent refresh may have supplied a newer successful response.
     with _market_lock:
-        _market_cache[key] = (time.time(), val)
-    return dict(val, cached=False)
+        hit = _market_cache.get(key)
+    if hit:
+        return dict(hit[1], cached=True, stale=True,
+                    message=val.get("message", "Could not refresh ollama.com."),
+                    retry_after=0)
+    return dict(val, cached=False, stale=False, retry_after=0)
 
 
 def _txt(s):
@@ -309,7 +323,7 @@ def parse_search(page):
     # Current layout: <li> blocks holding <a href="/library/NAME"> with an h2 title.
     for m in re.finditer(r"<li\b[^>]*>(.*?)</li>", page, re.S):
         blk = m.group(1)
-        h = re.search(r'<a\s+href="/((?:library/)?[^"/]+(?:/[^"/]+)?)"', blk)
+        h = re.search(r'''<a\b[^>]*\bhref=["']/((?:library/)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?)["']''', blk, re.I)
         if not h or "<h2" not in blk and "x-test-search-response-title" not in blk:
             continue
         path = h.group(1)
@@ -377,7 +391,7 @@ def search_market(q):
     return cached("search:" + q.lower(), go)
 
 
-def market_library(sort):
+def market_library(sort, refresh=False):
     """Full ollama.com library list (one page, ~280 models), sort = popular | newest."""
     if sort not in ("popular", "newest"):
         raise ValueError("sort must be popular or newest")
@@ -394,11 +408,14 @@ def market_library(sort):
         return {"ok": False, "url": url, "results": [],
                 "message": "Could not parse the ollama.com search page (its layout may have changed). "
                            "Open it in the browser instead."}
-    return cached("library:" + sort, go)
+    return cached("library:" + sort, go, refresh)
+
+
+SIZE_AMOUNT = r"\d+(?:\.\d+)?\s*(?:[KMGT]B|B)"
 
 
 def parse_size_bytes(txt):
-    m = re.match(r"\s*([\d.]+)\s*(GB|MB|TB|KB|B)\b", txt or "", re.I)
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*(GB|MB|TB|KB|B)\s*", txt or "", re.I)
     if not m:
         return None
     mult = {"B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12}[m.group(2).upper()]
@@ -421,7 +438,8 @@ def parse_tags(page, base):
         seen.add(name)
         desk = blk.split("hidden md:flex", 1)
         desk = desk[1] if len(desk) > 1 else blk
-        size = re.search(r'<p\s+class="col-span-2[^"]*">\s*([\d.]+\s*[KMGT]?B)\s*</p>', desk)
+        size = re.search(r'<p\s+class="col-span-2[^"]*">\s*(' + SIZE_AMOUNT + r')'
+                         r'(?:\s*[-–—]\s*(' + SIZE_AMOUNT + r'))?\s*</p>', desk, re.I)
         ctx = re.search(r'<p\s+class="col-span-2[^"]*">\s*([\d.]+\s*[KM]?)\s*</p>', desk)
         inp = re.search(r'<div class="col-span-2[^"]*">\s*([^<]*?)\s*(?:<|$)', desk)
         dig = re.search(r'<span class="font-mono text-\[11px\]">\s*([0-9a-f]{6,})\s*</span>', desk)
@@ -430,13 +448,14 @@ def parse_tags(page, base):
             tail = desk[dig.end():dig.end() + 200]
             tail = _txt(tail.split("<", 1)[0])
             upd = re.sub(r"^[^A-Za-z0-9]+", "", tail) or None
-        size_txt = size.group(1).replace(" ", "") if size else None
-        sb = parse_size_bytes(size_txt) if size_txt else None
+        tag = name.split(":", 1)[-1]
+        sizes = [part.replace(" ", "") for part in size.groups() if part] if size else []
         out.append({
             "name": name if ":" in name else base + ":" + name,
-            "tag": name.split(":", 1)[-1],
-            "size": size_txt,
-            "size_bytes": sb,
+            "tag": tag,
+            "size": " – ".join(sizes) or None,
+            "size_bytes": max(map(parse_size_bytes, sizes), default=None),
+            "is_cloud": tag.lower() == "cloud" or tag.lower().endswith("-cloud"),
             "context": ctx.group(1).strip() if ctx else None,
             "input": inp.group(1).strip() if inp and inp.group(1).strip() else None,
             "digest": dig.group(1) if dig else None,
@@ -531,7 +550,20 @@ CANCEL_MSG = ("cancelled (the downloaded part stays under Leftovers, unless Olla
 RETRY_WAITS = (15, 30, 60, 120, 240)
 # Ollama errors that a retry cannot fix (bad name, missing tag, no access).
 FATAL_PULL_RE = re.compile(r"not found|does not exist|manifest unknown|unauthorized|invalid model name|"
-                           r"no space left|disk full", re.I)
+                           r"no space left|disk full|permission denied|access is denied|forbidden", re.I)
+ACTIVE_DOWNLOADS = ("queued", "running")
+
+
+def pull_key(model):
+    name, _, tag = model.lower().partition(":")
+    return name + ":" + (tag or "latest")
+
+
+def close_pull_stream(response):
+    try:
+        response.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
 
 
 class Job:
@@ -571,7 +603,8 @@ class Job:
         return {"id": self.id, "model": self.model, "status": self.status, "message": self.message,
                 "total": total, "completed": done, "layers": len(self.layers),
                 "speed_bps": speed, "eta_s": eta, "started": self.started, "finished": self.finished,
-                "retry_in_s": retry_in, "failures": self.failures}
+                "retry_in_s": retry_in, "failures": self.failures,
+                "cancel_requested": self.status == "running" and self.cancel}
 
 
 # Keep Windows from going to sleep on idle while a download is queued or running.
@@ -608,10 +641,11 @@ class Downloads:
     # -- persistence -------------------------------------------------------
     def _save(self):
         """Caller holds self.cv."""
-        keep = [{"model": j.model, "status": j.status, "failures": j.failures}
-                for j in self.jobs if j.status in ("queued", "running")]
+        keep = [{"model": j.model, "status": j.status, "failures": j.failures, "not_before": j.not_before}
+                for j in self.jobs if j.status in ACTIVE_DOWNLOADS and not j.cancel]
+        completed = [j.to_dict() for j in self.jobs if j.status not in ACTIVE_DOWNLOADS][-20:]
         try:
-            save_json("downloads.json", {"jobs": keep})
+            save_json("downloads.json", {"jobs": keep, "history": completed})
         except OSError:
             pass
 
@@ -621,16 +655,38 @@ class Downloads:
         if not isinstance(items, list):
             return
         with self.cv:
+            history = data.get("history")
+            for it in history[-20:] if isinstance(history, list) else []:
+                if not isinstance(it, dict) or it.get("status") not in ("done", "error", "cancelled"):
+                    continue
+                model = it.get("model")
+                if not isinstance(model, str) or not NAME_RE.fullmatch(model):
+                    continue
+                self.seq += 1
+                job = Job(self.seq, model)
+                job.status = it["status"]
+                job.message = str(it.get("message", ""))[:1000]
+                job.finished = it.get("finished")
+                total, done = it.get("total"), it.get("completed")
+                if type(total) is int and type(done) is int and 0 <= done <= total:
+                    job.layers["restored"] = {"total": total, "completed": done}
+                self.jobs.append(job)
             for it in items:
                 if not isinstance(it, dict):
                     continue
                 model = it.get("model")
                 if not (isinstance(model, str) and NAME_RE.match(model)):
                     continue
-                if any(j.model == model for j in self.jobs):
+                if any(j.status in ACTIVE_DOWNLOADS and pull_key(j.model) == pull_key(model) for j in self.jobs):
                     continue
                 self.seq += 1
                 job = Job(self.seq, model)
+                failures = it.get("failures")
+                if type(failures) is int and 0 <= failures <= len(RETRY_WAITS):
+                    job.failures = failures
+                not_before = it.get("not_before")
+                if job.failures and type(not_before) in (int, float) and 0 < not_before <= time.time() + RETRY_WAITS[-1]:
+                    job.not_before = not_before
                 if it.get("status") == "running":
                     job.message = "resuming (the panel stopped during this download)"
                     log_activity("pull", model, "interrupted: the panel stopped during the download; resuming")
@@ -644,14 +700,15 @@ class Downloads:
     def add(self, model):
         with self.cv:
             for j in self.jobs:
-                if j.model == model and j.status in ("queued", "running"):
+                if j.status in ACTIVE_DOWNLOADS and pull_key(j.model) == pull_key(model):
                     raise PanelError("%s is already queued or downloading" % model)
             self.seq += 1
             job = Job(self.seq, model)
             self.jobs.append(job)
-            if len(self.jobs) > 30:
-                self.jobs = [j for j in self.jobs if j.status in ("queued", "running")] + \
-                            [j for j in self.jobs if j.status not in ("queued", "running")][-20:]
+            history = [j.id for j in self.jobs if j.status not in ACTIVE_DOWNLOADS]
+            if len(history) > 20:
+                expired = set(history[:-20])
+                self.jobs = [j for j in self.jobs if j.id not in expired]
             self._save()
             self.cv.notify()
         return job
@@ -659,7 +716,7 @@ class Downloads:
     def cancel(self, jid):
         with self.cv:
             for j in self.jobs:
-                if j.id == jid and j.status in ("queued", "running"):
+                if j.id == jid and j.status in ACTIVE_DOWNLOADS and not j.cancel:
                     j.cancel = True
                     if j.status == "queued":
                         j.status = "cancelled"
@@ -671,15 +728,16 @@ class Downloads:
             else:
                 raise PanelError("no such active download")
         if resp is not None:
-            try:
-                resp.close()
-            except Exception:
-                pass
+            # Closing can wait for a read already in progress. Acknowledge the
+            # cancellation without making the browser wait for that read.
+            threading.Thread(target=close_pull_stream, args=(resp,), daemon=True).start()
         return True
 
     def snapshot(self):
         with self.cv:
-            return [j.to_dict() for j in self.jobs][-20:]
+            history = [j.id for j in self.jobs if j.status not in ACTIVE_DOWNLOADS]
+            recent = set(history[-20:])
+            return [j.to_dict() for j in self.jobs if j.status in ACTIVE_DOWNLOADS or j.id in recent]
 
     def _awake(self, on):
         """Worker thread only (the Windows call is per thread)."""
@@ -719,6 +777,8 @@ class Downloads:
                     job.status = "error"
                     job.message = "internal error: %s" % e
             with self.cv:
+                if job.cancel:
+                    job.status, job.message = "cancelled", CANCEL_MSG
                 if job.status == "error" and job.retryable and not job.cancel:
                     if job.progress() > before:
                         job.failures = 0  # it was moving: start the count again
@@ -748,48 +808,60 @@ class Downloads:
             job.status, job.message = "error", str(e)
             job.retryable = getattr(e, "status", 400) >= 500 and not FATAL_PULL_RE.search(str(e))
             return
-        job.resp = resp
         try:
-            for raw in resp:
+            with self.cv:
+                job.resp = resp
                 if job.cancel:
-                    break
+                    return
+            for raw in resp:
                 try:
                     ev = json.loads(raw.decode("utf-8", "replace"))
                 except ValueError:
                     continue
-                if ev.get("error"):
-                    job.status, job.message = "error", str(ev["error"])
-                    job.retryable = not FATAL_PULL_RE.search(job.message)
-                    return
-                st = ev.get("status", "")
-                job.message = st
-                dg = ev.get("digest")
-                if dg and ev.get("total"):
-                    record_digest(job.model, dg)
-                    layer = job.layers.setdefault(dg, {"total": 0, "completed": 0})
-                    layer["total"] = ev["total"]
-                    layer["completed"] = ev.get("completed", layer["completed"])
-                    job.samples.append((time.time(), sum(l["completed"] for l in job.layers.values())))
-                if st == "success":
-                    job.status, job.message = "done", "success"
-                    return
+                if not isinstance(ev, dict):
+                    continue
+                record = None
+                with self.cv:
+                    if job.cancel:
+                        break
+                    if ev.get("error"):
+                        job.status, job.message = "error", str(ev["error"])
+                        job.retryable = not FATAL_PULL_RE.search(job.message)
+                        return
+                    st = ev.get("status", "")
+                    job.message = st
+                    dg, total, done = ev.get("digest"), ev.get("total"), ev.get("completed")
+                    if isinstance(dg, str) and dg and type(total) is int and total > 0:
+                        if dg not in job.layers:
+                            record = dg
+                        layer = job.layers.setdefault(dg, {"total": 0, "completed": 0})
+                        layer["total"] = total
+                        if type(done) is int:
+                            layer["completed"] = max(0, min(done, total))
+                        job.samples.append((time.monotonic(), job.progress()))
+                    if st == "success":
+                        job.status, job.message = "done", "success"
+                        return
+                if record:
+                    try:
+                        record_digest(job.model, record)
+                    except OSError as e:
+                        log_activity("pull", job.model, "could not record partial download: %s" % e)
             if job.cancel:
                 job.status, job.message = "cancelled", CANCEL_MSG
             elif job.status == "running":
                 job.status, job.message = "error", "stream ended before success"
                 job.retryable = True
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
             if job.cancel:
                 job.status, job.message = "cancelled", CANCEL_MSG
             else:
                 job.status, job.message = "error", "connection error: %s" % e
                 job.retryable = True
         finally:
-            try:
-                resp.close()
-            except Exception:
-                pass
-            job.resp = None
+            close_pull_stream(resp)
+            with self.cv:
+                job.resp = None
 
 
 DOWNLOADS = None
@@ -1041,7 +1113,9 @@ def guard_state(now=None):
         diff = (cur - s["minute"] + 30) % 60 - 30  # signed minutes since the scheduled minute
         if -s["window_min"] <= diff <= s["window_min"]:
             when = ("in %d min" % round(-diff)) if diff < 0 else ("started %d min ago" % round(diff))
-            hits.append({"name": s["name"], "minute": s["minute"], "when": when})
+            occurrence = now - datetime.timedelta(minutes=diff)
+            hits.append({"name": s["name"], "minute": s["minute"], "when": when,
+                         "occurrence": occurrence.isoformat(timespec="minutes")})
     msg = None
     if hits:
         msg = "; ".join("%s runs at :%02d (%s)" % (h["name"], h["minute"], h["when"]) for h in hits)
@@ -1220,9 +1294,18 @@ def act_settings(body):
 _start_lock = threading.Lock()
 
 
-def ollama_is_local():
-    host = (urllib.parse.urlsplit(CFG["ollama"]).hostname or "").lower()
+def ollama_is_local(endpoint=None):
+    host = (urllib.parse.urlsplit(endpoint or CFG["ollama"]).hostname or "").lower()
     return host in ("127.0.0.1", "localhost", "::1")
+
+
+def ollama_uses_default_port(endpoint=None):
+    endpoint = endpoint or CFG["ollama"]
+    try:
+        parts = urllib.parse.urlsplit(endpoint)
+        return ollama_is_local(endpoint) and parts.scheme == "http" and parts.port == 11434
+    except ValueError:
+        return False
 
 
 def ollama_launcher():
@@ -1244,9 +1327,127 @@ def ollama_launcher():
 
 def ollama_up_now():
     try:
-        return oll("GET", "/api/version", timeout=3)[0] == 200
+        code, info = oll("GET", "/api/version", timeout=3)
+        return code == 200 and isinstance(info, dict) and bool(info.get("version"))
     except OllamaDown:
         return False
+
+
+WINDOWS_INSTALLER = "https://ollama.com/download/OllamaSetup.exe"
+INSTALL_HOSTS = {"ollama.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+INSTALL_LIMIT = 5 * 1024 ** 3
+_install_lock = threading.Lock()
+_install_state = {"phase": "idle"}
+
+
+class InstallerRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if target.scheme != "https" or target.hostname not in INSTALL_HOSTS or "@" in target.netloc or target.port not in (None, 443):
+            raise PanelError("The installer redirected outside Ollama's official download hosts.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def install_state():
+    with _install_lock:
+        return dict(_install_state)
+
+
+def set_install_state(phase, **details):
+    with _install_lock:
+        _install_state.clear()
+        _install_state.update(phase=phase, **details)
+
+
+def download_windows_installer(path):
+    opener = urllib.request.build_opener(InstallerRedirect())
+    with opener.open(WINDOWS_INSTALLER, timeout=30) as response, open(path, "xb") as output:
+        length = response.headers.get("Content-Length", "")
+        total = int(length) if length.isdecimal() and len(length) < 12 else 0
+        if total > INSTALL_LIMIT:
+            raise PanelError("The installer exceeds the supported download size.")
+        if total and total > shutil.disk_usage(os.path.dirname(path)).free:
+            raise PanelError("Free up disk space for the Ollama installer and retry.")
+        done = 0
+        while chunk := response.read(1024 * 1024):
+            done += len(chunk)
+            if done > INSTALL_LIMIT:
+                raise PanelError("The installer exceeds the supported download size.")
+            output.write(chunk)
+            set_install_state("downloading", completed=done, total=total)
+        if not done or (total and done != total):
+            raise PanelError("The installer download ended early. Try again.")
+
+
+def verify_windows_installer(path):
+    powershell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    script = ("$s = Get-AuthenticodeSignature -LiteralPath $env:LOCALLLM_INSTALLER_FILE; "
+              "if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)O=Ollama Inc\\.(?:,|$)') { exit 1 }")
+    result = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+                            env=dict(os.environ, LOCALLLM_INSTALLER_FILE=path), capture_output=True,
+                            timeout=45, creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode:
+        raise PanelError("Windows could not verify a valid Ollama Inc. signature. Use the official download page.")
+
+
+def run_windows_installer():
+    try:
+        with tempfile.TemporaryDirectory(prefix="localllm-ollama-") as directory:
+            path = os.path.join(directory, "OllamaSetup.exe")
+            download_windows_installer(path)
+            set_install_state("verifying")
+            verify_windows_installer(path)
+            if ollama_up_now() or ollama_launcher():
+                set_install_state("finished")
+                return
+            set_install_state("installing")
+            # Keep the installer's normal UI and don't pass any unattended switches.
+            if subprocess.Popen([path], cwd=directory).wait() != 0:
+                raise PanelError("The installer was closed or did not finish.")
+        set_install_state("finished")
+    except (OSError, http.client.HTTPException, subprocess.SubprocessError, PanelError) as e:
+        set_install_state("error", message=str(e))
+
+
+def act_ollama_install(body):
+    if body.get("confirm") is not True:
+        raise PanelError("Confirm download and launch of the official Ollama installer.")
+    if os.name != "nt" or not ollama_uses_default_port():
+        raise PanelError("Use the official Ollama installation instructions for this setup.")
+    if ollama_up_now() or ollama_launcher():
+        raise PanelError("Ollama is already available. Use Start Ollama or Check again.", 409)
+    with _install_lock:
+        if _install_state["phase"] in ("downloading", "verifying", "installing"):
+            raise PanelError("An Ollama installation is already in progress.", 409)
+        _install_state.clear()
+        _install_state.update(phase="downloading", completed=0, total=0)
+    threading.Thread(target=run_windows_installer, daemon=True).start()
+    return {"ok": True}
+
+
+def act_ollama_connection(body):
+    value = body.get("url")
+    if not isinstance(value, str) or len(value) > 300 or any(c.isspace() or ord(c) < 32 for c in value.strip()):
+        raise PanelError("Enter an Ollama server URL.")
+    try:
+        parts = urllib.parse.urlsplit(value.strip())
+        valid = parts.scheme in ("http", "https") and parts.hostname and "@" not in parts.netloc and "\\" not in parts.netloc
+        valid = valid and parts.port != 0 and parts.path in ("", "/") and not parts.query and not parts.fragment
+    except ValueError:
+        valid = False
+    if not valid:
+        raise PanelError("Use a server URL like http://127.0.0.1:11434 without credentials or a path.")
+    endpoint = urllib.parse.urlunsplit((parts.scheme, parts.netloc, "", "", ""))
+    code, info = oll("GET", "/api/version", timeout=4, endpoint=endpoint)
+    if code != 200 or not isinstance(info, dict) or not isinstance(info.get("version"), str) or not info["version"]:
+        raise PanelError("That address did not return an Ollama version.")
+    with DOWNLOADS.cv:
+        if any(j.status in ACTIVE_DOWNLOADS for j in DOWNLOADS.jobs):
+            raise PanelError("Finish or cancel active downloads before switching servers.", 409)
+        save_json("connection.json", {"url": endpoint})
+        CFG["ollama"] = endpoint
+        _ctx_cache.clear()
+    return {"ok": True, "message": "Connected to Ollama " + info["version"]}
 
 
 def act_ollama_start(body):
@@ -1359,13 +1560,20 @@ def noprune_state():
 # status
 # --------------------------------------------------------------------------
 def status():
-    st = {"now": time.time(), "ollama_url": CFG["ollama"], "models_dir": models_dir(),
-          "panel_version": "0.1", "guard": guard_state(), "settings": get_settings(),
-          "downloads": DOWNLOADS.snapshot(), "gpu": gpu_info(), "noprune": noprune_state()}
+    endpoint = CFG["ollama"]
+    st = {"now": time.time(), "ollama_url": endpoint, "models_dir": models_dir(),
+          "panel_version": VERSION, "guard": guard_state(), "settings": get_settings(),
+          "downloads": DOWNLOADS.snapshot(), "gpu": gpu_info(), "noprune": noprune_state(),
+          "installer": install_state(), "running": [], "ps_supported": False}
+    connection = {"up": False, "version": None, "local": ollama_is_local(endpoint), "platform": sys.platform,
+                  "custom": not ollama_uses_default_port(endpoint)}
+    st["ollama"] = connection
     try:
-        code, v = oll("GET", "/api/version", timeout=4)
-        st["ollama"] = {"up": code == 200, "version": v.get("version") if isinstance(v, dict) else None}
-        code, ps = oll("GET", "/api/ps", timeout=6)
+        code, v = oll("GET", "/api/version", timeout=4, endpoint=endpoint)
+        if code != 200 or not isinstance(v, dict) or not v.get("version"):
+            raise OllamaDown("The address did not return an Ollama version.")
+        connection.update(up=True, version=v["version"])
+        code, ps = oll("GET", "/api/ps", timeout=6, endpoint=endpoint)
         running = []
         if code == 200:
             for m in ps.get("models", []):
@@ -1379,11 +1587,11 @@ def status():
         st["running"] = running
         st["ps_supported"] = code == 200
     except OllamaDown as e:
-        how = ollama_launcher()
-        st["ollama"] = {"up": False, "version": None, "error": str(e),
-                        "can_start": bool(how), "start_how": how[1] if how else None,
-                        "local": ollama_is_local()}
-        st["running"] = []
+        connection["error"] = str(e)
+    if not connection["up"]:
+        how = ollama_launcher() if connection["local"] else None
+        connection.update(can_start=bool(how) and not connection["custom"], start_how=how[1] if how else None,
+                          can_install=not connection["custom"] and os.name == "nt" and not how)
     return st
 
 
@@ -1391,7 +1599,7 @@ def status():
 # HTTP layer
 # --------------------------------------------------------------------------
 class Handler(BaseHTTPRequestHandler):
-    server_version = "LocalLLMPanel/0.1"
+    server_version = "LocalLLMPanel/" + VERSION
 
     def log_message(self, fmt, *args):
         pass
@@ -1437,7 +1645,10 @@ class Handler(BaseHTTPRequestHandler):
             if r == "show":
                 return self._send(200, show_model(need_name({"m": arg("name")}, "m")))
             if r == "disk":
-                total = sum(m["size"] for m in list_models())
+                try:
+                    total = sum(m.get("size") or 0 for m in oll_ok("GET", "/api/tags", timeout=4).get("models", []))
+                except (OllamaDown, PanelError):
+                    total = None
                 return self._send(200, disk_info(total))
             if r == "leftovers":
                 return self._send(200, get_leftovers())
@@ -1449,7 +1660,7 @@ class Handler(BaseHTTPRequestHandler):
                 srt = arg("sort", "popular")
                 if srt not in ("popular", "newest"):
                     return self._err(400, "sort must be popular or newest")
-                return self._send(200, market_library(srt))
+                return self._send(200, market_library(srt, refresh=arg("refresh") == "1"))
             if r == "tags":
                 return self._send(200, market_tags(arg("name")))
             if r == "presets":
@@ -1475,7 +1686,8 @@ class Handler(BaseHTTPRequestHandler):
         "pull_cancel": act_pull_cancel, "preset_create": act_preset_create,
         "leftover_delete": act_leftover_delete, "leftover_resume": act_leftover_resume,
         "preset_delete": act_preset_delete, "settings": act_settings, "schedules": act_schedules,
-        "ollama_start": act_ollama_start,
+        "ollama_start": act_ollama_start, "ollama_install": act_ollama_install,
+        "ollama_connection": act_ollama_connection,
     }
 
     def do_POST(self):
@@ -1564,7 +1776,7 @@ def main():
     global DOWNLOADS
     ap = argparse.ArgumentParser(description="Local web control panel for Ollama")
     ap.add_argument("--port", type=int, default=8788)
-    ap.add_argument("--ollama", default="http://127.0.0.1:11434")
+    ap.add_argument("--ollama", help="Ollama URL (default: saved address or " + DEFAULT_OLLAMA_URL + ")")
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--models-dir", default=None, help="Ollama models dir (default: OLLAMA_MODELS or ~/.ollama/models)")
     ap.add_argument("--data-dir", default=None, help="panel state dir (default: ./data)")
@@ -1575,10 +1787,11 @@ def main():
     if a.models_dir:
         CFG["models_dir"] = os.path.abspath(a.models_dir)
     CFG["port"] = a.port
-    CFG["ollama"] = a.ollama.rstrip("/")
+    connection = load_json("connection.json", {})
+    saved_url = connection.get("url") if isinstance(connection, dict) else None
+    CFG["ollama"] = (a.ollama or (saved_url if isinstance(saved_url, str) else None) or DEFAULT_OLLAMA_URL).rstrip("/")
     os.makedirs(DATA_DIR, exist_ok=True)
     load_activity()
-    get_schedules()
     DOWNLOADS = Downloads()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True

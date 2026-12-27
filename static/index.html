@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>LocalLLM Panel</title>
+<link rel="icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAARElEQVR42mNgGJZA3sL/PzmYKIMptYBoi6juA3INJdoyUg3IO/UZjkctwGrgqAW0t4CQgaMWDAMLqF7YjVY4RBk8JAEA9r7T1WYli2gAAAAASUVORK5CYII=">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root{--bg:#12141a;--p:#1b1f29;--p2:#232938;--bd:#2f3649;--tx:#dde3f0;--mu:#8b95ad;--ac:#5aa9ff;--ok:#3fb950;--wa:#e3a008;--er:#f05252}
@@ -56,79 +57,106 @@ pre{background:#0f1218;border:1px solid var(--bd);border-radius:6px;padding:8px;
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .out{height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:#0f1218;border:1px solid var(--bd);border-radius:6px;padding:8px;font:13px/1.4 Consolas,monospace}
 .think{color:var(--mu);font-style:italic}
-#msg{position:fixed;right:14px;bottom:14px;max-width:420px;padding:8px 12px;border-radius:6px;background:var(--p2);border:1px solid var(--bd);display:none;z-index:9}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:none;z-index:8;padding:30px}
-#modal>div{background:var(--p);border:1px solid var(--bd);border-radius:8px;max-width:900px;margin:0 auto;padding:14px;max-height:100%;overflow:auto}
+#msg{position:fixed;right:14px;bottom:14px;max-width:min(420px,calc(100% - 28px));padding:8px 12px;border-radius:6px;background:var(--p2);border:1px solid var(--bd);z-index:9}
+#modal{width:min(900px,calc(100% - 28px));max-height:85vh;color:var(--tx);background:var(--p);border:1px solid var(--bd);border-radius:12px;padding:18px}
+#modal::backdrop{background:#000a}
 label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2px}
+
+/* Unified dark workspace */
+:root{--bg:#0c1019;--p:#151b29;--p2:#202a3c;--bd:#334057;--tx:#edf3ff;--mu:#a6b4ca;--ac:#78c9fb;--ok:#68dca1;--wa:#f5c36b;--er:#ff919b}
+body{font:14px/1.5 "Segoe UI",Arial,sans-serif;background:radial-gradient(ellipse at 80% -10%,#1a3046 0,transparent 45%),var(--bg)}
+header{padding:16px 24px;gap:12px 20px;background:#111927}header h1{font-size:20px;letter-spacing:-.03em}main{padding:22px 24px;max-width:1600px}.panel{border-radius:14px;padding:18px;margin-bottom:16px;box-shadow:0 10px 35px #0002}.panel h2{font-size:15px;color:var(--tx);letter-spacing:.02em;text-transform:none;margin-bottom:12px}.tabs{gap:6px;margin:18px 0}.tab{padding:9px 14px;border-radius:8px}.tab.on{background:#243b52;color:#fff}.scroll{background:#101722;border-radius:9px}th,td{padding:9px 10px}th{background:#202a3a}button{padding:6px 11px;border-radius:7px}button.pri{background:#2277a6;border-color:#399dd0;color:white}input,select,textarea{padding:7px 9px;border-radius:7px}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}.chip{padding:4px 9px;margin:2px}.chip.on{background:#285b78}.market-head{display:flex;justify-content:space-between;gap:16px;align-items:start}.market-head p{margin:0 0 16px}.market-controls{padding:14px;background:#101722;border:1px solid var(--bd);border-radius:10px;margin-bottom:14px}.market-controls .row:last-child{margin-bottom:0}.market-search{flex:1;min-width:220px}.market-search input{width:100%}.market-layout{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}.market-layout h3{font-size:14px;margin:0}.market-layout .scroll{height:480px}.market-layout tr.selected td{background:#20394d}.model-select{border:0;background:none;color:var(--ac);font-weight:700;padding:0;text-align:left}.section-intro{margin:0 0 14px;color:var(--mu)}.queue-item{padding:14px;border-bottom:1px solid var(--bd)}.queue-item:last-child{border:0}.queue-item .bar{width:100%;margin:9px 0}.empty{padding:20px;color:var(--mu)}
+.tabs{margin:0 0 20px}.market-head h2,.section-title{font-size:clamp(22px,3vw,32px);letter-spacing:-.035em;margin:0 0 6px}.market-controls .row{align-items:end}.market-controls input[type=checkbox]{accent-color:var(--ac)}.market-layout h3,.market-layout .row{margin:0 0 10px}.market-layout .scroll{height:auto;max-height:520px}.market-layout td:first-child{min-width:145px}.market-layout td:nth-child(2){min-width:76px}.market-layout td.wrap{overflow-wrap:anywhere}.model-select{padding:4px 0}.queue-list{min-height:96px;max-height:460px}.queue-progress{display:block;width:100%;height:8px;accent-color:var(--ac);margin:10px 0;border:0}.queue-item[data-state=done] .queue-progress{accent-color:var(--ok)}.maintenance summary{cursor:pointer;font-weight:600}.maintenance[open] summary{margin-bottom:14px}.direct-pull{align-items:end}.connection-details{overflow-wrap:anywhere}.market-empty{padding:20px 10px;color:var(--mu)}
+.panel h2.section-title{font-size:clamp(22px,3vw,32px);letter-spacing:-.035em;margin-bottom:6px}
+.market-layout .row h3{margin:0}.market-layout .row{min-height:20px}
+.version-table{table-layout:fixed}.version-table td{min-width:0!important;white-space:normal;overflow-wrap:anywhere}
+.version-table th:nth-child(1){width:24%}.version-table th:nth-child(2){width:17%}.version-table th:nth-child(3){width:11%}.version-table th:nth-child(4){width:13%}.version-table th:nth-child(5){width:16%}.version-table th:nth-child(6){width:19%}
+.version-table td .badge{white-space:normal;display:inline-block}.version-table td:last-child{text-align:right}
+.queue-progress{appearance:none;border-radius:8px;background:#273346;overflow:hidden}.queue-progress::-webkit-progress-bar{background:#273346}.queue-progress::-webkit-progress-value{background:#5bb9e7}.queue-progress::-moz-progress-bar{background:#5bb9e7}.queue-item[data-state=done] .queue-progress::-webkit-progress-value{background:#3fb950}.queue-item[data-state=done] .queue-progress::-moz-progress-bar{background:#3fb950}.queue-progress:indeterminate{background:repeating-linear-gradient(120deg,#25364a 0 12px,#35516a 12px 22px)}.queue-progress:indeterminate::-webkit-progress-bar{background:transparent}
+@media(max-width:1050px){main{padding:14px}header{padding:14px}.grid2,.market-layout{grid-template-columns:minmax(0,1fr)}.market-layout .scroll{max-height:340px}.market-head{display:block}.tabs{overflow-x:auto;flex-wrap:nowrap;padding:3px}.tab{white-space:nowrap}.market-search{flex-basis:100%;min-width:0}.direct-pull input{max-width:100%}}
+@media(max-width:640px){.catalog-table :is(th,td):nth-child(3),.catalog-table :is(th,td):nth-child(5){display:none}.catalog-table td:first-child{min-width:115px}.catalog-table td:nth-child(2){min-width:0}.version-table,.version-table tbody{display:block}.version-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.version-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px 10px;border-bottom:1px solid var(--bd)}.version-table tbody tr:last-child{border-bottom:0}.version-table tbody td{display:block;border:0;padding:0}.version-table td:first-child,.version-table td[colspan]{grid-column:1/-1}.version-table td:first-child{font-weight:600}.version-table td[data-label]::before{content:attr(data-label);display:block;color:var(--mu);font-size:11px}.version-table td:last-child{text-align:left}.version-table td:last-child button{width:100%}}
+.setup-panel{background:linear-gradient(115deg,#142235,#192f46);border-color:#36516b;display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,.38fr);gap:20px;align-items:center}
+.setup-panel[hidden],.setup-panel [hidden],.version-handoff[hidden]{display:none}.setup-panel h2{font-size:clamp(22px,3vw,30px);margin:0 0 8px;letter-spacing:-.03em}.setup-panel p{margin:0 0 12px}.setup-panel .row{margin:12px 0 0}.setup-side{background:#0e1b2c;padding:14px;border:1px solid #344c64;border-radius:10px;overflow-wrap:anywhere}.setup-side p:last-child{margin:0}
+.setup-dialog{width:min(490px,calc(100% - 28px));color:var(--tx);background:var(--p);border:1px solid var(--bd);border-radius:14px;padding:22px}.setup-dialog::backdrop{background:#000a}.setup-dialog h2{margin:0 0 12px}.setup-dialog form{margin:0}.setup-dialog input{width:100%}.setup-dialog .row{margin:16px 0 0}.setup-dialog p{color:var(--mu)}
+.advanced-nav{position:relative}.advanced-nav summary{cursor:pointer;list-style:none}.advanced-nav summary::-webkit-details-marker{display:none}.advanced-nav summary::after{content:' ▾'}.advanced-options{background:var(--p);border:1px solid var(--bd);box-shadow:0 10px 25px #0007;border-radius:9px;position:absolute;top:calc(100% + 5px);right:0;min-width:148px;z-index:5;padding:5px;display:grid;gap:4px}.advanced-options button{text-align:left}
+.starter-filters{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px}.starter-filters button[aria-pressed=true]{border-color:var(--ac);background:#285b78}.version-handoff{border:1px solid #3d6e8e;border-radius:8px;padding:9px;color:var(--tx);background:#18334a;margin:0 0 10px}.selected-version td{background:#20394d}.fit-note{display:block;color:var(--mu);font-size:11px;margin-top:3px}.fit-note[hidden]{display:none}.fit-warning{color:#ffd27a}.job-meta{color:var(--mu);font-size:12px}
+@media(max-width:1050px){.tabs{overflow:visible;flex-wrap:wrap}}@media(max-width:700px){.setup-panel{grid-template-columns:minmax(0,1fr);gap:12px}.advanced-options{left:0;right:auto}}
+.notice{display:flex;align-items:flex-start;gap:8px}.notice[hidden],.fit-note.notice[hidden]{display:none}.notice-dismiss{flex:none;padding:1px 7px;line-height:1.4}.notice-text{flex:1;min-width:0;overflow-wrap:anywhere}.banner.notice{align-items:center;justify-content:space-between}.setup-panel{position:relative}.setup-dismiss{position:absolute;right:10px;top:10px}.setup-side{padding-right:42px}.fit-note.notice{display:flex;gap:3px;align-items:flex-start}.fit-note .notice-dismiss{padding:0 4px;font-size:11px}.notice.job-meta{margin-top:4px}.notice.download-note{padding:6px 8px;border:1px solid var(--bd);border-radius:6px;margin:4px 0}
 </style>
 </head>
 <body>
 <header>
   <h1>LocalLLM Panel</h1>
   <span id="h-state" class="pill">checking...</span>
+  <button id="setup-reopen" type="button" onclick="showSetup()" hidden>Show Ollama setup</button>
   <span id="h-ver" class="mu small"></span>
-  <span class="small mu">models dir: <span id="h-dir"></span></span>
-  <a class="small" href="https://ollama.com/library" target="_blank" rel="noopener">ollama.com/library</a>
+  <details class="small mu connection-details"><summary>Connection details</summary><span id="h-dir"></span> <button onclick="showConnection()">Edit connection</button> <button onclick="copyDiagnostics()">Copy diagnostics</button></details>
   <span id="h-gpu" class="small"></span>
   <span id="h-disk" class="small"></span>
 </header>
-<div id="b-down" class="banner red" style="display:none"><span id="b-down-h">Ollama is not reachable.</span> <span id="b-down-t" class="small"></span> <button id="b-start" class="pri" style="display:none" onclick="startOllama()">Start Ollama</button> <button onclick="poll()">Retry</button></div>
-<div id="b-guard" class="banner amber" style="display:none"></div>
+<div id="b-guard" class="banner amber notice" hidden><span class="notice-text" id="b-guard-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss schedule alert">×</button></div>
 
 <main>
-<div class="panel">
-  <h2>Running now</h2>
-  <div class="scroll h-run"><table><thead><tr><th>Model</th><th>Total size</th><th>GPU / CPU</th><th>Context</th><th>Unloads in</th><th></th></tr></thead><tbody id="run-body"></tbody></table></div>
-</div>
-
-<div class="tabs" id="tabs"></div>
+<nav class="tabs" id="tabs" aria-label="Panel sections"></nav>
+<section id="b-down" class="panel setup-panel" aria-labelledby="b-down-h" hidden>
+  <button type="button" class="notice-dismiss setup-dismiss" data-dismiss-notice aria-label="Dismiss Ollama setup">×</button>
+  <div><h2 id="b-down-h" tabindex="-1">Set up Ollama</h2><p id="b-down-t">Ollama runs your local models. Connect it to download and use them.</p>
+    <div class="row"><button id="b-start" class="pri" onclick="startOllama()" hidden>Start Ollama</button><button id="b-install" class="pri" onclick="$('install-dialog').showModal()" hidden>Install Ollama</button><a id="b-guide" href="https://ollama.com/download" target="_blank" rel="noopener" hidden>Open installation guide ↗</a><button onclick="checkConnection()">Check again</button><button onclick="showConnection()">Edit connection</button></div>
+  </div>
+  <div class="setup-side"><p class="small mu">Ollama address</p><p><code id="setup-address"></code></p><p id="setup-progress" class="small" role="status" hidden></p><progress id="setup-meter" class="queue-progress" aria-label="Installer download" hidden></progress><p id="setup-model" class="small" hidden></p><button type="button" onclick="copyDiagnostics()">Copy diagnostics</button></div>
+</section>
 
 <!-- MODELS -->
 <div class="sec" id="s-models">
   <div class="panel"><h2>Installed models</h2>
-    <div class="row"><button onclick="loadModels()">Refresh</button>
+    <div class="row"><button class="pri" onclick="showTab('mk')">Browse models</button><button onclick="loadModels()">Refresh</button>
       <span class="mu small">Fits GPU: weights + ~1.5 GiB (8k context) vs total VRAM. Load uses keep_alive</span>
-      <input id="ka" size="6" title="default keep_alive: 5m, 1h, 0, -1"> <button onclick="saveKeepAlive()">Save default</button></div>
+      <input id="ka" size="6" aria-label="Default model keep-alive" title="default keep_alive: 5m, 1h, 0, -1"> <button onclick="saveKeepAlive()">Save default</button></div>
     <div class="scroll h-main"><table><thead><tr><th>Name</th><th>Family</th><th>Params</th><th>Quant</th><th>Disk</th><th>Modified</th><th>Context</th><th>GPU fit</th><th>Status</th><th>Actions</th></tr></thead><tbody id="mod-body"></tbody></table></div>
+  </div>
+  <div class="panel">
+    <h2>Running now</h2>
+    <div class="scroll h-run"><table><thead><tr><th>Model</th><th>Total size</th><th>GPU / CPU</th><th>Context</th><th>Unloads in</th><th></th></tr></thead><tbody id="run-body"></tbody></table></div>
   </div>
 </div>
 
 <!-- DOWNLOAD -->
 <div class="sec" id="s-dl">
-  <div class="panel"><h2>Download (pull)</h2>
-    <div class="row"><input id="dl-name" size="34" placeholder="e.g. qwen3:14b"> <button class="pri" onclick="startPull($('dl-name').value)">Add to queue</button>
-      <span class="mu small">Downloads run one at a time. They survive a panel restart (they resume on start), a dropped connection is retried automatically, and the PC is kept from sleeping while one runs. Cancel only stops the pull: the downloaded part stays under Leftovers.</span></div>
-    <div class="small" id="dl-prune" style="display:none;margin:4px 0;padding:6px 8px;border:1px solid var(--bd);border-radius:6px"></div>
-    <div class="scroll h-s" id="dl-list"></div>
+  <div class="panel"><h2 class="section-title" id="dl-heading" tabindex="-1">Downloads</h2><p class="section-intro">Your queue runs one model at a time. Interrupted downloads can resume.</p>
+    <form class="row direct-pull" onsubmit="event.preventDefault();startPull($('dl-name').value)"><label class="f">Model and tag<input id="dl-name" size="32" maxlength="200" placeholder="e.g. qwen3:4b" required></label> <button class="pri" type="submit">Add to queue</button></form>
+    <div class="small notice download-note" id="dl-prune" hidden><span class="notice-text" id="dl-prune-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss partial download warning">×</button></div>
+    <div class="scroll queue-list" id="dl-list"></div><div class="row" style="margin-top:12px"><button onclick="showTab('mk')">Browse marketplace</button></div>
   </div>
-  <div class="panel"><h2>Leftovers (partial downloads and unused blobs)</h2>
+  <details class="panel maintenance" id="lo-panel" ontoggle="if(this.open)loadLeftovers()"><summary>Leftovers and disk cleanup</summary>
     <div class="row"><button onclick="loadLeftovers()">Refresh</button> <button class="dan" id="lo-all" onclick="loDeleteAll()">Delete all leftovers</button>
       <span class="small mu" id="lo-sum"></span></div>
-    <div class="small mu" id="lo-note" style="margin:4px 0"></div>
+    <div class="small mu notice download-note" id="lo-note" hidden><span class="notice-text" id="lo-note-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss disk cleanup alert">×</button></div>
     <div class="scroll h-s"><table><thead><tr><th>Model</th><th>Digest</th><th>Kind</th><th>Size on disk</th><th>Modified</th><th>Actions</th></tr></thead><tbody id="lo-body"></tbody></table></div>
     <div class="small mu" style="margin-top:4px">Partial = an unfinished download (Resume continues it). Orphan = a finished blob that no installed model uses. Deleting is refused while any download runs or a partial file changed in the last 2 minutes.</div>
-  </div>
+  </details>
 </div>
 
 <!-- MARKET -->
 <div class="sec" id="s-mk">
-  <div class="panel"><h2>Marketplace (ollama.com)</h2>
-    <div class="row"><input id="mk-q" size="26" placeholder="filter name/description (Enter = search ollama.com if nothing matches)" oninput="mkInput()" onkeydown="if(event.key==='Enter')mkEnter()">
-      <select id="mk-sort" onchange="mkSortChange()" title="Sort the loaded list"><option value="popular">Popular</option><option value="newest">Newest</option><option value="name">Name A-Z</option><option value="pulls">Most pulls</option><option value="updated">Recently updated</option><option value="small">Smallest size</option><option value="large">Largest size</option></select>
+  <div class="panel"><div class="market-head"><div><h2>Discover models</h2><p class="section-intro">Browse the Ollama library, choose a version, and add it to your downloads.</p></div><a href="https://ollama.com/library" target="_blank" rel="noopener">Ollama library ↗</a></div>
+    <div class="starter-filters" role="group" aria-label="Browse by task"><span class="small mu">Browse by task</span><button type="button" data-intent="chat" aria-pressed="false">Everyday chat</button><button type="button" data-intent="coding" aria-pressed="false">Coding</button><button type="button" data-intent="vision" aria-pressed="false">Vision</button></div>
+    <div class="market-controls">
+    <div class="row"><label class="f market-search">Search models<input id="mk-q" size="26" placeholder="Search names and descriptions" oninput="mkInput()" onkeydown="if(event.key==='Enter')mkEnter()"></label>
+      <label class="f">Sort by<select id="mk-sort" onchange="mkSortChange()" title="Sort the loaded list"><option value="popular">Popular</option><option value="newest">Newest</option><option value="name">Name A-Z</option><option value="pulls">Most pulls</option><option value="updated">Recently updated</option><option value="small">Smallest size</option><option value="large">Largest size</option></select></label>
       <button id="mk-dir" onclick="mkDirToggle()" title="Reverse the sort direction"></button>
-      <select id="mk-inst" onchange="mkFilter()" title="Uses the models installed in local Ollama"><option value="all">Installed: any</option><option value="yes">Installed only</option><option value="no">Not installed</option></select>
+      <label class="f">Availability<select id="mk-inst" onchange="mkFilter()" title="Uses the models installed in local Ollama"><option value="all">Installed: any</option><option value="yes">Installed only</option><option value="no">Not installed</option></select></label>
       <label class="small" title="Keeps models with at least one listed size that fits your GPU. Sizes on the list are parameter counts (e.g. 14b), so GB is estimated as params_billion * 0.6 + 1.5 (Q4 weights + context), and it must be within 90% of total VRAM (the same rule as the GPU fit badge)."><input type="checkbox" id="mk-fit" onchange="mkFilter()"> fits my GPU <span class="mu" id="mk-fit-note"></span></label>
       <button onclick="mkClear()">Clear filters</button>
       <button onclick="mkSearch()" title="Search ollama.com on the server instead of filtering the loaded list">Search ollama.com</button>
       <span id="mk-count" class="small" style="display:inline-block;min-width:190px"></span>
-      <span id="mk-note" class="mu small"></span></div>
+      <div id="mk-notice" class="mu small notice" hidden><span id="mk-note" class="notice-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss marketplace alert">×</button></div> <button onclick="mkLoad(true)">Refresh library</button></div>
     <div class="row small" style="min-height:26px;margin-bottom:4px"><span class="mu">Size:</span><span id="mk-bk">
-      <span class="cap chip" data-b="tiny" onclick="mkBk('tiny')">Tiny &lt;4b</span><span class="cap chip" data-b="small" onclick="mkBk('small')">Small 4-9b</span><span class="cap chip" data-b="medium" onclick="mkBk('medium')">Medium 10-16b</span><span class="cap chip" data-b="large" onclick="mkBk('large')">Large 17-40b</span><span class="cap chip" data-b="huge" onclick="mkBk('huge')">Huge &gt;40b</span></span></div>
+      <button type="button" class="cap chip" data-b="tiny" onclick="mkBk('tiny')">Tiny &lt;4b</button><button type="button" class="cap chip" data-b="small" onclick="mkBk('small')">Small 4-9b</button><button type="button" class="cap chip" data-b="medium" onclick="mkBk('medium')">Medium 10-16b</button><button type="button" class="cap chip" data-b="large" onclick="mkBk('large')">Large 17-40b</button><button type="button" class="cap chip" data-b="huge" onclick="mkBk('huge')">Huge &gt;40b</button></span></div>
     <div class="row" id="mk-chips" style="min-height:26px"></div>
-    <div class="grid2">
-      <div><div class="scroll h-tall"><table><thead><tr><th>Model</th><th>Capabilities</th><th>Pulls</th><th>Sizes</th><th>Updated</th></tr></thead><tbody id="mk-body"></tbody></table></div></div>
-      <div><div class="row"><b id="mk-tag-title">Tags</b> <a id="mk-tag-link" href="#" target="_blank" rel="noopener" class="small"></a></div>
-        <div class="scroll h-tall"><table><thead><tr><th>Tag</th><th>Size</th><th>Context</th><th>Input</th><th>GPU fit</th><th></th></tr></thead><tbody id="tg-body"></tbody></table></div></div>
+    </div><div class="grid2 market-layout">
+      <div><h3>Models</h3><div class="scroll h-tall"><table class="catalog-table"><thead><tr><th>Model</th><th>Capabilities</th><th>Pulls</th><th>Sizes</th><th>Updated</th></tr></thead><tbody id="mk-body"></tbody></table></div><p id="mk-empty" class="market-empty" hidden>No models match. Clear filters or search the full Ollama catalog.</p></div>
+      <div><div class="row"><h3 id="mk-tag-title" tabindex="-1">Select a model to see versions</h3> <a id="mk-tag-link" hidden target="_blank" rel="noopener" class="small">Model page ↗</a></div><div id="mk-tag-alert" class="mu small notice download-note" hidden><span id="mk-tag-note" class="notice-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss version alert">×</button></div><div id="mk-handoff" class="version-handoff small notice" hidden><span id="mk-handoff-text" class="notice-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss selected model alert">×</button></div><p id="mk-storage" class="small mu" hidden></p>
+        <div class="scroll h-tall"><table class="version-table" role="table" aria-labelledby="mk-tag-title"><thead><tr><th>Tag</th><th>Size</th><th>Context</th><th>Input</th><th>GPU fit</th><th><span class="mu">Action</span></th></tr></thead><tbody id="tg-body" role="rowgroup"><tr><td colspan="6" class="mu">Choose a model from the library to compare versions.</td></tr></tbody></table></div></div>
     </div>
   </div>
 </div>
@@ -137,7 +165,7 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
 <div class="sec" id="s-pre">
   <div class="panel"><h2>Presets (derived models for apps)</h2>
     <div class="row">
-      <label class="f">Preset name<input id="pr-name" placeholder="myapp-qwen14b-16k"></label>
+      <label class="f">Preset name<input id="pr-name" placeholder="qwen14b-16k"></label>
       <label class="f">Base model<select id="pr-base"></select></label>
       <label class="f">num_ctx<input id="pr-ctx" size="7" value="16384"></label>
       <label class="f">temperature<input id="pr-temp" size="5" value="0.2"></label>
@@ -167,7 +195,7 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
       <div><b id="ch-ta">Model A</b><div class="out" id="ch-oa"></div><div class="small mu" id="ch-sa"></div></div>
       <div id="ch-colb" style="display:none"><b id="ch-tb">Model B</b><div class="out" id="ch-ob"></div><div class="small mu" id="ch-sb"></div></div>
     </div>
-    <div class="small mu" id="ch-warn" style="display:none;margin-top:6px">Compare runs A, then B, never at once. On a 12 GB GPU loading B will evict A (and the other way round for your apps).</div>
+    <div class="small mu notice download-note" id="ch-warn" hidden><span class="notice-text">Compare runs one model at a time. Loading a different model may evict models already using the GPU.</span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss compare warning">×</button></div>
   </div>
 </div>
 
@@ -182,7 +210,7 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
 <!-- SCHEDULES -->
 <div class="sec" id="s-sch">
   <div class="panel"><h2>App schedules guard</h2>
-    <p class="mu small">Apps that use the GPU at a fixed minute every hour. From window_min minutes before to window_min minutes after that minute, Load / Chat / Compare / Pull ask for confirmation.</p>
+    <p class="mu small">Schedules are saved on this device. Add an app that uses the GPU at the same minute every hour. The panel asks before actions that overlap its window.</p>
     <div class="scroll h-s"><table><thead><tr><th>Name</th><th>Minute past the hour</th><th>Window (min)</th><th></th></tr></thead><tbody id="sc-body"></tbody></table></div>
     <div class="row" style="margin-top:8px"><button onclick="scAdd()">Add</button> <button class="pri" onclick="scSave()">Save</button></div>
   </div>
@@ -197,31 +225,77 @@ label.f{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:2p
 </div>
 </main>
 
-<div id="msg"></div>
-<div id="modal" onclick="if(event.target===this)this.style.display='none'"><div id="modal-in"></div></div>
+<div id="msg" class="notice" hidden><span class="notice-text" id="msg-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss notification">×</button></div>
+<dialog id="modal" aria-label="Model details" onclick="if(event.target===this)this.close()"><div id="modal-in"></div></dialog>
+<dialog id="install-dialog" class="setup-dialog" aria-labelledby="install-title">
+  <form method="dialog"><h2 id="install-title">Install Ollama on Windows</h2><p>The panel will download the official installer, verify its publisher, and open it so you can complete setup. The installer is about 2 GB. You’ll choose a model separately.</p><div class="row"><button value="cancel" autofocus>Cancel</button><button class="pri" value="confirm" onclick="installOllama()">Download and open installer</button></div></form>
+</dialog>
+<dialog id="connection-dialog" class="setup-dialog" aria-labelledby="connection-title">
+  <form onsubmit="event.preventDefault();saveConnection()"><h2 id="connection-title">Connect to Ollama</h2><label class="f">Ollama server URL<input id="connection-url" type="url" maxlength="300" spellcheck="false" required></label><div id="connection-alert" class="notice download-note" hidden><span id="connection-result" class="notice-text" role="status"></span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss connection alert">×</button></div><div class="row"><button type="button" onclick="$('connection-dialog').close()">Cancel</button><button type="submit" class="pri" id="connection-save">Test and connect</button></div></form>
+</dialog>
 
 <script>
 var $ = function(id){return document.getElementById(id);};
 var ST = null, MODELS = [], PRESETS = {}, SCHED = [], TABS = [
-  ['models','Models'],['dl','Download'],['mk','Marketplace'],['pre','Presets'],['chat','Chat / Compare'],['use','Usage notes'],['sch','Schedules'],['act','Activity']];
-var ctrl = null, diskT = 0;
+  ['models','Models'],['mk','Marketplace'],['dl','Downloads'],['chat','Chat / Compare'],['pre','Presets'],['use','Usage notes'],['sch','Schedules'],['act','Activity']];
+var ctrl = null, diskT = 0, diskFree = null;
 
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function gb(b){return b==null?'-':(b/1073741824).toFixed(1)+' GiB';}
 function bytes(b){if(b==null)return '-';var u=['B','KB','MB','GB','TB'],i=0;while(b>=1024&&i<4){b/=1024;i++;}return b.toFixed(i?1:0)+' '+u[i];}
 function dur(s){if(s==null||!isFinite(s))return '-';s=Math.round(s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+'h ':'')+(m||h?m+'m ':'')+(s%60)+'s';}
-function toast(t,bad){var m=$('msg');m.textContent=t;m.style.borderColor=bad?'var(--er)':'var(--ok)';m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(function(){m.style.display='none';},bad?8000:4000);}
+var dismissals=new Map();
+function noticeId(el){return el.dataset.noticeId||el.id;}
+function clearDismissal(el){
+  var id=noticeId(el);
+  dismissals.delete(id);
+  try{sessionStorage.removeItem('ollama_panel_notice:'+id);}catch(e){}
+}
+function showNotice(el,key){
+  var id=noticeId(el);
+  if(key&&id){
+    var previous=dismissals.get(id);
+    try{previous=sessionStorage.getItem('ollama_panel_notice:'+id)||previous;}catch(e){}
+    el.dataset.noticeKey=key;
+    el.hidden=previous===key;
+  }else{
+    clearDismissal(el);
+    delete el.dataset.noticeKey;
+    el.hidden=true;
+  }
+}
+function dismissNotice(el){
+  var id=noticeId(el),key=el.dataset.noticeKey;
+  if(key&&id!=='msg'){
+    dismissals.set(id,key);
+    try{sessionStorage.setItem('ollama_panel_notice:'+id,key);}catch(e){}
+  }
+  el.hidden=true;
+  if(el.id==='b-down'){
+    $('setup-reopen').hidden=false;
+    $('setup-reopen').focus();
+  }else if(el.contains(document.activeElement)){
+    var dialog=el.closest('dialog');
+    var tab=$('t-'+activeTab);
+    (dialog&&dialog.querySelector('input')||($('advanced-options')&&$('advanced-options').contains(tab)?$('advanced-toggle'):tab)).focus({preventScroll:true});
+  }
+}
+function toast(t,bad){
+  var m=$('msg');$('msg-text').textContent=t;m.style.borderColor=bad?'var(--er)':'var(--ok)';
+  m.dataset.noticeKey='toast';m.hidden=false;clearTimeout(toast.t);
+  toast.t=setTimeout(function(){if(!m.contains(document.activeElement))m.hidden=true;},bad?8000:4000);
+}
 function fitsBadge(f){f=f||{level:'unknown'};var tip=f.need_gib?('needs ~'+f.need_gib+' GiB of '+f.vram_gib+' GiB'):'no GPU info';return '<span class="badge b-'+f.level+'" title="'+esc(tip)+'">'+({fits:'fits GPU',tight:'tight',spills:'spills to CPU',unknown:'unknown'}[f.level])+'</span>';}
 
 function api(path, opts){
-  return fetch('/api/panel/'+path, opts).then(function(r){return r.json().then(function(j){if(!r.ok||j.ok===false)throw new Error(j.error||('HTTP '+r.status));return j;});});
+  return fetch('/api/panel/'+path, opts).then(function(r){return r.json().then(function(j){if(!r.ok||j.ok===false)throw new Error(j.message||j.error||('HTTP '+r.status));return j;});});
 }
 function post(action, body){
   return api(action,{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify(body||{})});
 }
-function guardOk(what){
+function guardOk(what,warning){
   var g = ST && ST.guard;
-  if(g && g.active){return confirm(g.message+'\n\n'+what+' may evict the app\'s model from the GPU. Continue?');}
+  if(g && g.active){return confirm(g.message+'\n\n'+what+(warning||' may evict the app\'s model from the GPU.')+' Continue?');}
   return true;
 }
 
@@ -289,13 +363,18 @@ function setBody(id,html){var b=$(id),sc=b.parentNode.parentNode,t=sc.scrollTop,
 
 /* ---------- tabs ---------- */
 function initTabs(){
-  var h='';TABS.forEach(function(t){h+='<div class="tab" id="t-'+t[0]+'" onclick="showTab(\''+t[0]+'\')">'+t[1]+'</div>';});
-  $('tabs').innerHTML=h;
+  function tab(t){return '<button type="button" class="tab" id="t-'+t[0]+'" onclick="showTab(\''+t[0]+'\')">'+t[1]+'</button>';}
+  $('tabs').innerHTML=TABS.slice(0,4).map(tab).join('')+'<details class="advanced-nav" id="advanced-nav"><summary class="tab" id="advanced-toggle">Advanced</summary><div id="advanced-options" class="advanced-options">'+TABS.slice(4).map(tab).join('')+'</div></details>';
   showTab(location.hash.slice(1)||'models');
 }
+var activeTab;
 function showTab(k){
   if(!$('s-'+k))k='models';
-  TABS.forEach(function(t){$('t-'+t[0]).className='tab'+(t[0]===k?' on':'');$('s-'+t[0]).className='sec'+(t[0]===k?' on':'');});
+  if($('advanced-nav').contains(document.activeElement)&&document.activeElement.tagName==='BUTTON')$('advanced-toggle').focus();
+  $('advanced-nav').open=false;
+  $('advanced-toggle').classList.toggle('on',TABS.slice(4).some(function(t){return t[0]===k;}));
+  activeTab=k;
+  TABS.forEach(function(t){var current=t[0]===k;$('t-'+t[0]).className='tab'+(current?' on':'');$('t-'+t[0]).setAttribute('aria-current',current?'page':'false');$('s-'+t[0]).className='sec'+(current?' on':'');});
   location.hash=k;
   if(k==='models')loadModels();
   if(k==='pre')loadPresets();
@@ -303,12 +382,94 @@ function showTab(k){
   if(k==='chat'){fillSelects();chMode();}
   if(k==='sch')loadSched();
   if(k==='act')loadActivity();
-  if(k==='dl'){renderDownloads();loadLeftovers();}
+  if(k==='dl'){renderDownloads();if($('lo-panel').open)loadLeftovers();}
   if(k==='mk'&&!MK.loaded)mkLoad();
 }
 
 /* ---------- status polling ---------- */
-var startAsked=false,startBusy=false;
+var startBusy=false, installBusy=false, setupError='', pendingTag='';
+try{pendingTag=sessionStorage.getItem('ollama_panel_pending_tag')||'';}catch(e){}
+function rememberTag(name){
+  pendingTag=name;
+  try{if(name)sessionStorage.setItem('ollama_panel_pending_tag',name);else sessionStorage.removeItem('ollama_panel_pending_tag');}catch(e){}
+}
+function isConnected(){return Boolean(ST&&ST.ollama&&ST.ollama.up);}
+function connectForModel(name){
+  rememberTag(name);
+  if(name.indexOf(':')!==-1&&activeTab==='mk')renderTags();
+  showSetup();
+}
+function showSetup(){
+  clearDismissal($('b-down'));
+  if(ST)renderSetup(ST);
+  if(!$('b-down').hidden)$('b-down-h').focus();
+}
+function resumeSelectedModel(){
+  if(!pendingTag)return;
+  var base=pendingTag.split(':')[0];
+  showTab('mk');
+  if(selectedModel!==base)mkTags(base);
+  else renderTags();
+}
+function checkConnection(){
+  setupError='';
+  return poll().then(function(){if(isConnected())toast('Ollama connected');});
+}
+function installOllama(){
+  if(installBusy)return;
+  installBusy=true;setupError='';renderSetup(ST);
+  post('ollama_install',{confirm:true}).catch(function(e){setupError=e.message;})
+    .finally(function(){installBusy=false;poll();});
+}
+function showConnection(){
+  $('connection-url').value=ST&&ST.ollama_url||'http://127.0.0.1:11434';
+  $('connection-result').textContent='';
+  showNotice($('connection-alert'),null);
+  $('connection-dialog').showModal();
+}
+function saveConnection(){
+  var button=$('connection-save');if(button.disabled)return;
+  button.disabled=true;$('connection-result').textContent='Checking the server…';
+  clearDismissal($('connection-alert'));showNotice($('connection-alert'),'checking');
+  post('ollama_connection',{url:$('connection-url').value}).then(function(r){
+    $('connection-dialog').close();toast(r.message);ollamaWasUp=false;diskT=0;diskFree=null;return poll();
+  }).catch(function(e){$('connection-result').textContent=e.message;showNotice($('connection-alert'),e.message);}).finally(function(){button.disabled=false;});
+}
+function copyDiagnostics(){
+  if(!ST)return toast('Connection details are unavailable.',1);
+  var s=ST,o=s.ollama||{},address=s.ollama_url;
+  try{address=new URL(address).origin;}catch(e){address='Invalid address';}
+  var message=['LocalLLM Panel '+(s.panel_version||''),'Platform: '+(o.platform||'Unknown'),
+    'Ollama address: '+address,'Ollama: '+(o.up?'Connected • '+o.version:'Disconnected'),
+    'Installer: '+(s.installer&&s.installer.phase||'idle'),
+    'Connection check: '+(o.up?'OK':o.can_start?'Local installation detected':'No reachable Ollama API')].join('\n');
+  navigator.clipboard.writeText(message).then(function(){toast('Diagnostics copied.');}).catch(function(){toast('Could not copy diagnostics.',1);});
+}
+function renderSetup(s){
+  if(!s)return;
+  var o=s.ollama||{},job=s.installer||{},phase=job.phase||'idle',installing=installBusy||['downloading','verifying','installing'].includes(phase);
+  var setupNeeded=!o.up||installing;
+  showNotice($('b-down'),setupNeeded?s.ollama_url:null);
+  $('setup-reopen').hidden=!setupNeeded||!$('b-down').hidden;
+  var custom=o.custom||o.local===false;
+  var title=o.can_start?'Start Ollama':custom?'Check your Ollama connection':'Set up Ollama';
+  $('b-down-h').textContent=title;
+  $('b-down-t').textContent=o.can_start?'Ollama is installed on this computer. Start it to download and use models.':custom?'The panel can’t reach the configured server. Check that Ollama is running there or edit the address.':'Ollama runs the models you download. Install it to use models on this computer, or keep browsing the Marketplace.';
+  $('b-start').hidden=!o.can_start||installing||!!o.up;
+  $('b-install').hidden=!o.can_install||installing||!!o.up;
+  $('b-guide').hidden=!!o.up||custom||(o.can_start&&!installing);
+  $('b-guide').href='https://ollama.com/download'+({win32:'/windows',linux:'/linux'}[o.platform]||'');
+  $('setup-address').textContent=s.ollama_url;
+  var messages={downloading:'Downloading the official installer…',verifying:'Verifying the installer publisher…',installing:'Finish setup in the Ollama installer window.',finished:'Installer closed. Checking for Ollama…',error:job.message};
+  var progress=setupError||(installBusy?'Preparing the installer…':messages[phase])||'';
+  if(phase==='downloading'&&job.completed)progress+=' '+bytes(job.completed)+(job.total?' of '+bytes(job.total):'');
+  if($('setup-progress').textContent!==progress)$('setup-progress').textContent=progress;
+  $('setup-progress').hidden=!progress;
+  var meter=$('setup-meter');meter.hidden=phase!=='downloading';
+  if(job.total){meter.max=job.total;meter.value=job.completed||0;}else meter.removeAttribute('value');
+  $('setup-model').hidden=!pendingTag;
+  $('setup-model').textContent=pendingTag?'Selected model: '+pendingTag:'';
+}
 function startOllama(){
   if(startBusy)return;startBusy=true;
   var b=$('b-start');b.disabled=true;b.textContent='Starting Ollama...';
@@ -316,12 +477,15 @@ function startOllama(){
    .then(function(){startBusy=false;b.disabled=false;b.textContent='Start Ollama';return poll();})
    .then(function(){if(ST&&ST.ollama&&ST.ollama.up){loadModels();}});
 }
+var pollSequence=0,appliedPoll=0;
 function poll(){
-  return api('status').then(function(s){ST=s;renderStatus();}).catch(function(e){
+  var sequence=++pollSequence;
+  return api('status').then(function(s){if(sequence<appliedPoll)return;appliedPoll=sequence;ST=s;renderStatus();}).catch(function(e){
+    if(sequence<appliedPoll)return;appliedPoll=sequence;
     $('h-state').textContent='panel unreachable';$('h-state').className='pill bad';
   });
 }
-var lastDlKey='',lastRunKey='',BUSY={};
+var lastDlKey='',lastRunKey='',ollamaWasUp=false,BUSY={};
 function runNames(){var o={};((ST&&ST.running)||[]).forEach(function(m){o[m.name]=m;});return o;}
 function runKey(){return Object.keys(runNames()).sort().join('|');}
 function modState(n){if(BUSY[n])return BUSY[n];return runNames()[n]?'loaded':'idle';}
@@ -337,42 +501,70 @@ function renderRunning(){
 }
 function renderStatus(){
   var s=ST,up=s.ollama&&s.ollama.up;
-  $('h-state').textContent=up?'Ollama up':'Ollama down';$('h-state').className='pill '+(up?'ok':'bad');
+  $('h-state').textContent=up?'Ollama connected':'Ollama disconnected';$('h-state').className='pill '+(up?'ok':'bad');
   $('h-ver').textContent=up?('v'+s.ollama.version+' @ '+s.ollama_url):s.ollama_url;
   $('h-dir').textContent=s.models_dir;
-  $('b-down').style.display=up?'none':'block';
-  $('b-down-t').textContent=up?'':(s.ollama&&s.ollama.error||'');
-  var canStart=!up&&s.ollama&&s.ollama.can_start;
-  $('b-down-h').textContent=canStart?'Ollama is not running.':'Ollama is not reachable.';
-  $('b-start').style.display=canStart?'':'none';
-  if(canStart&&!startAsked&&!startBusy){startAsked=true;setTimeout(function(){if(ST&&ST.ollama&&!ST.ollama.up&&confirm('Ollama is not running.\n\nStart it now?'))startOllama();},300);}
-  var g=s.guard;$('b-guard').style.display=g.active?'block':'none';
-  if(g.active)$('b-guard').textContent='Heads-up: '+g.message+' - loading another model will evict its model from the GPU.';
+  renderSetup(s);
+
+  var g=s.guard;
+  var windows=(g.apps||[]).map(function(app){return [app.name,app.minute,app.occurrence];});
+  var guardText=g.active?'Heads-up: '+g.message+'. Loading another model may free GPU memory by unloading a model.':'';
+  if($('b-guard-text').textContent!==guardText)$('b-guard-text').textContent=guardText;
+  showNotice($('b-guard'),g.active?JSON.stringify(windows):null);
   var gp=s.gpu;
   if(gp&&gp.available){var x=gp.gpus[0],pct=100*x.mem_used_mib/x.mem_total_mib;
     $('h-gpu').innerHTML='GPU '+esc(x.name)+': <span class="bar '+(pct>90?'red':pct>75?'warn':'')+'"><i style="width:'+pct.toFixed(0)+'%"></i></span> '+(x.mem_used_mib/1024).toFixed(1)+'/'+(x.mem_total_mib/1024).toFixed(1)+' GiB, '+x.util_pct+'% util, '+x.temp_c+' C';
   } else $('h-gpu').innerHTML='<span class="mu">GPU: '+esc((gp&&gp.error)||'n/a')+'</span>';
   renderRunning();
   var rk=runKey();if(rk!==lastRunKey){lastRunKey=rk;if(MODELS.length)renderModels();}
-  var dk=JSON.stringify(s.downloads.map(function(j){return [j.id,j.status];}));
-  if($('s-dl').className.indexOf('on')>=0)renderDownloads();
-  if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if($('s-dl').className.indexOf('on')>=0)loadLeftovers();if(done&&$('s-models').className.indexOf('on')>=0)loadModels();}
+  var dk=JSON.stringify(s.downloads.map(function(j){return [j.id,j.status,j.cancel_requested];}));
+  var count=s.downloads.filter(isActivePull).length;
+  $('t-dl').textContent=count?'Downloads ('+count+')':'Downloads';
+  if(activeTab==='dl')renderDownloads();
+  if(ollamaWasUp!==Boolean(up)){
+    diskT=0;
+    if(up){loadModels();resumeSelectedModel();}
+    else{MODELS=[];renderModels();fillSelects();syncMarketplaceModels();}
+    if(TAGS.length)renderTags();
+  }
+  ollamaWasUp=up;
+  if(dk!==lastDlKey){var done=lastDlKey&&s.downloads.some(function(j){return j.status==='done';});lastDlKey=dk;if(activeTab==='dl'&&$('lo-panel').open)loadLeftovers();if(done&&up)loadModels();if(selectedModel&&TAGS.length)renderTags();}
+  if(activeTab==='mk'&&MK.items.length&&MK.vram!==mkVramGib())mkFilter();
+  if(activeTab==='mk'&&TAGS.length)renderTagPressure();
   if(document.activeElement!==$('ka'))$('ka').value=s.settings.keep_alive;
-  if(Date.now()-diskT>20000){diskT=Date.now();api('disk').then(function(d){$('h-disk').innerHTML='Models '+bytes(d.models_bytes)+' | free '+bytes(d.free_bytes)+' of '+bytes(d.total_bytes);}).catch(function(){});}
+  if(Date.now()-diskT>20000){diskT=Date.now();var currentUrl=s.ollama_url;api('disk').then(function(d){if(ST.ollama_url!==currentUrl)return;diskFree=ST.ollama.local===false?null:d.free_bytes;$('h-disk').textContent=ST.ollama.local===false?'Remote Ollama storage':(d.models_bytes==null?'':'Models '+bytes(d.models_bytes)+' · ')+'Free '+bytes(d.free_bytes);renderStorage();}).catch(function(){});}
 }
 
 /* ---------- models ---------- */
 function loadModels(){
-  return api('models').then(function(r){MODELS=r.models;renderModels();fillSelects();}).catch(function(e){$('mod-body').innerHTML='<tr><td colspan="10" class="mu">'+esc(e.message)+'</td></tr>';});
+  if(loadModels.pending)return loadModels.pending;
+  loadModels.pending=api('models').then(function(r){MODELS=r.models;renderModels();fillSelects();syncMarketplaceModels();}).catch(function(e){
+    if(isConnected())toast(e.message,1);
+    $('mod-body').innerHTML='<tr><td colspan="10" class="mu">'+(isConnected()?'Could not refresh installed models.':'Connect Ollama to see installed models.')+'</td></tr>';
+  }).finally(function(){loadModels.pending=null;});
+  return loadModels.pending;
 }
 function renderModels(){
   var h='';
   tsOrder('mod',MODELS).forEach(function(o){var m=o.r;
     var n=esc(m.name);
     h+='<tr><td>'+n+(m.preset_of?' <span class="cap">preset of '+esc(m.preset_of)+'</span>':'')+'</td><td>'+esc(m.family||'-')+'</td><td>'+esc(m.parameter_size||'-')+'</td><td>'+esc(m.quantization||'-')+'</td><td>'+gb(m.size)+'</td><td>'+esc((m.modified_at||'').slice(0,16).replace('T',' '))+'</td><td>'+(m.context_length||'-')+'</td><td>'+fitsBadge(m.fits)+'</td><td>'+stateBadge(m.name)+'</td><td>'
-     +toggleBtn(m.name)+' <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
+     +'<button class="pri" data-open-model="'+n+'">Open model</button> '+toggleBtn(m.name)+' <button onclick="startPull(\''+n+'\')">Re-pull</button> <button onclick="details(\''+n+'\')">Details</button> <button class="dan" onclick="delModel(\''+n+'\')">Delete</button></td></tr>';
   });
-  setBody('mod-body',h||'<tr><td colspan="10" class="mu">No models installed.</td></tr>');
+  setBody('mod-body',h||'<tr><td colspan="10" class="mu">No models installed. Browse models to find your first download.</td></tr>');
+}
+function openInstalledModel(name){
+  api('show?name='+encodeURIComponent(name)).then(function(model){
+    if((model.capabilities||[]).includes('completion')){
+      return loadModels().then(function(){
+        var installed=MODELS.find(function(m){return pullKey(m.name)===pullKey(name);});
+        if(!installed){toast('The model is no longer listed in Ollama.',1);return;}
+        showTab('chat');$('ch-a').value=installed.name;$('ch-p').focus();
+      });
+    }else{
+      showTab('models');details(name,model);
+    }
+  }).catch(function(e){toast(e.message,1);});
 }
 function stateBadge(n){var s=modState(n);
   if(s==='loaded'){var m=runNames()[n],p=m.gpu_pct;return '<span class="badge b-fits" title="In memory'+(p!=null?': '+p+'% on GPU':'')+'">Loaded</span>';}
@@ -400,57 +592,89 @@ function delModel(n){
   if(t===null)return;
   post('delete',{model:n,confirm:t}).then(function(){toast('deleted '+n);loadModels();poll();}).catch(function(e){toast(e.message,1);});
 }
-function details(n){
-  api('show?name='+encodeURIComponent(n)).then(function(r){
-    var h='<div class="row"><b>'+esc(n)+'</b><button onclick="$(\'modal\').style.display=\'none\'">Close</button></div>';
+function details(n,model){
+  (model?Promise.resolve(model):api('show?name='+encodeURIComponent(n))).then(function(r){
+    var h='<div class="row"><b>'+esc(n)+'</b><button onclick="$(\'modal\').close()">Close</button></div>';
     h+='<div class="small mu">Capabilities: '+esc((r.capabilities||[]).join(', ')||'-')+'</div>';
     h+='<b>Parameters</b><pre>'+esc(r.parameters||'(none)')+'</pre><b>Template</b><pre>'+esc(r.template||'(none)')+'</pre><b>Modelfile</b><pre>'+esc(r.modelfile||'(none)')+'</pre>';
-    $('modal-in').innerHTML=h;$('modal').style.display='block';
+    $('modal-in').innerHTML=h;if(!$('modal').open)$('modal').showModal();
   }).catch(function(e){toast(e.message,1);});
 }
 function saveKeepAlive(){post('settings',{keep_alive:$('ka').value}).then(function(){toast('default keep_alive saved');poll();}).catch(function(e){toast(e.message,1);});}
 
 /* ---------- downloads ---------- */
+var pullPending=new Set(),cancelPending=new Set();
+function pullKey(name){name=name.toLowerCase();return name.includes(':')?name:name+':latest';}
+function isActivePull(j){return j.status==='running'||j.status==='queued';}
+function inQueue(name){return pullPending.has(pullKey(name))||((ST&&ST.downloads)||[]).some(function(j){return isActivePull(j)&&pullKey(j.model)===pullKey(name);});}
 function startPull(name){
-  name=(name||'').trim();if(!name)return toast('enter a model name',1);
-  if(!guardOk('Pulling '+name+' (disk and network heavy, GPU unaffected, but check anyway)'))return;
-  post('pull',{model:name}).then(function(){toast('queued '+name);$('dl-name').value='';showTab('dl');poll();}).catch(function(e){toast(e.message,1);});
+  name=(name||'').trim();if(!name)return toast('Enter an Ollama model name.',1);
+  if(!isConnected()){connectForModel(name);return;}
+  if(inQueue(name))return toast('Already in the download queue.');
+  if(!guardOk('Downloading '+name,' may use significant disk and network resources.'))return;
+  var key=pullKey(name);pullPending.add(key);
+  return post('pull',{model:name}).then(function(){
+    toast('Queued '+name);if($('dl-name').value.trim()===name)$('dl-name').value='';if(pendingTag===name)rememberTag('');
+    showTab('dl');$('dl-heading').focus();return poll();
+  }).catch(function(e){toast(e.message,1);}).finally(function(){pullPending.delete(key);});
 }
-function cancelPull(id){post('pull_cancel',{id:id}).then(function(){toast('cancelled - the downloaded part stays under Leftovers');poll();setTimeout(loadLeftovers,1500);}).catch(function(e){toast(e.message,1);});}
+function cancelPull(id){
+  if(cancelPending.has(id))return;
+  cancelPending.add(id);renderDownloads();
+  post('pull_cancel',{id:id}).then(function(){toast('Cancellation requested. Partial files may be available to resume.');return poll();})
+    .catch(function(e){toast(e.message,1);}).finally(function(){cancelPending.delete(id);renderDownloads();});
+}
 function renderPruneNote(){
   var n=ST&&ST.noprune,el=$('dl-prune'),t='';
   if(n&&n.active===false)t=n.configured
     ?'Ollama is still running with its startup cleanup on: OLLAMA_NOPRUNE=1 is set, but Ollama started before it was. Quit Ollama (tray icon) and start it again, or it will delete unfinished downloads the next time it starts.'
     :'OLLAMA_NOPRUNE is not set: every time Ollama starts, it deletes unfinished downloads and unused blobs, so a download cut off before an Ollama restart starts over from zero. To keep them, run  setx OLLAMA_NOPRUNE 1  then quit Ollama (tray icon) and start it again.';
   else if(n&&n.active==null&&!n.configured)t='OLLAMA_NOPRUNE does not look set: if it is not, Ollama deletes unfinished downloads every time it starts. To keep them, set OLLAMA_NOPRUNE=1 for Ollama and restart it.';
-  el.style.display=t?'block':'none';el.textContent=t;
+  if($('dl-prune-text').textContent!==t)$('dl-prune-text').textContent=t;
+  showNotice(el,t||null);
 }
 function renderDownloads(){
   renderPruneNote();
   var d=(ST&&ST.downloads)||[],h='';
-  d.slice().reverse().forEach(function(j){
-    var pct=j.total?Math.min(100,100*j.completed/j.total):0,active=j.status==='running'||j.status==='queued';
-    var waiting=j.status==='queued'&&j.retry_in_s!=null,label=waiting?'retrying':j.status;
-    var msg=waiting?j.message.replace(/ in \d+s after:/,' in '+Math.ceil(j.retry_in_s)+'s after:'):j.message;
-    h+='<div style="padding:8px 10px;border-bottom:1px solid var(--bd)"><div class="row" style="margin:0"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+label+'</span>'
-     +(active?'<button class="dan" onclick="cancelPull('+j.id+')" title="Cancel - the downloaded part stays under Leftovers, where you can resume or delete it">'+(j.status==='queued'&&!waiting?'Cancel (remove from queue)':'Cancel')+'</button> <span class="small mu">the downloaded part stays under Leftovers</span>':'')+'</div>'
-     +'<div class="bar '+(j.status==='done'?'green':'')+'" style="width:100%;margin:5px 0"><i style="width:'+pct.toFixed(1)+'%"></i></div>'
-     +'<div class="small mu">'+esc(msg)+(j.total?' | '+bytes(j.completed)+' / '+bytes(j.total)+' ('+pct.toFixed(1)+'%) over '+j.layers+' layers':'')+(j.speed_bps?' | '+bytes(j.speed_bps)+'/s | ETA '+dur(j.eta_s):'')+'</div></div>';
+  var running=d.filter(function(j){return j.status==='running';});
+  var queued=d.filter(function(j){return j.status==='queued';});
+  var history=d.filter(function(j){return !isActivePull(j);}).reverse();
+  running.concat(queued,history).forEach(function(j){
+    var pct=j.total?Math.min(100,100*j.completed/j.total):0,active=isActivePull(j);
+    var waiting=j.status==='queued'&&j.retry_in_s!=null,cancelling=j.cancel_requested||cancelPending.has(j.id);
+    var labels={queued:'Queued',running:'Downloading',done:'Completed',error:'Failed',cancelled:'Cancelled'};
+    var label=cancelling?'Cancelling':waiting?'Waiting to retry':labels[j.status];
+    var msg=waiting?String(j.message||'').replace(/ in \d+s after:/,' in '+Math.ceil(j.retry_in_s)+'s after:'):j.message;
+    var issue=(waiting||j.status==='error')&&msg;
+    h+='<div class="queue-item" data-state="'+j.status+'"><div class="row"><b>'+esc(j.model)+'</b><span class="pill '+(j.status==='done'?'ok':(j.status==='error'?'bad':''))+'">'+label+'</span>'
+     +(j.status==='done'?'<button id="dl-action-'+j.id+'" data-open-model="'+esc(j.model)+'">Open model</button>':'')
+     +(!active&&j.status!=='done'?'<button id="dl-action-'+j.id+'" data-pull="'+esc(j.model)+'" '+(inQueue(j.model)?'disabled':'')+'>'+(j.status==='error'?'Retry':'Resume')+'</button>':'')
+     +(active?'<button id="dl-action-'+j.id+'" class="dan" onclick="cancelPull('+j.id+')" '+(cancelling?'disabled':'')+'>'+((j.status==='queued'&&!waiting)?'Remove':'Cancel')+'</button>':'')+'</div>'
+     +(j.status==='done'||j.status==='running'?'<progress class="queue-progress" max="100" aria-label="'+esc(j.model)+' download progress"'+(j.status==='done'?' value="100"':j.total?' value="'+pct.toFixed(1)+'"':'')+'></progress>':'')
+     +'<div class="job-meta">'+esc(j.status==='done'?'Download complete.':issue?'':msg)+(j.total&&j.status!=='done'?(issue?'':' · ')+bytes(j.completed)+' of '+bytes(j.total)+' reported ('+pct.toFixed(1)+'%)':'')+(j.speed_bps?' · '+bytes(j.speed_bps)+'/s':'')+(j.eta_s!=null?' · '+dur(j.eta_s)+' left':'')+(j.finished?(issue?' ':' · ')+esc(new Date(j.finished*1000).toLocaleString()):'')+'</div>'
+     +(issue?'<div class="notice job-meta" data-notice-id="download-'+j.id+'-'+esc(j.model)+'-'+(j.finished||j.started||0)+'" data-job-alert="'+esc(j.status+':'+j.message)+'" hidden><span class="notice-text">'+esc(msg)+'</span><button class="notice-dismiss" type="button" data-dismiss-notice aria-label="Dismiss download alert">×</button></div>':'')+'</div>';
   });
-  $('dl-list').innerHTML=h||'<div class="mu" style="padding:10px">No downloads yet.</div>';
+  if(h===renderDownloads.previous)return;
+  var list=$('dl-list'),focus=list.contains(document.activeElement)?document.activeElement.id:null,top=list.scrollTop;
+  list.innerHTML=h||'<div class="empty">No downloads yet. Browse the marketplace or enter a model name above.</div>';
+  list.querySelectorAll('[data-job-alert]').forEach(function(el){showNotice(el,el.dataset.jobAlert);});
+  list.scrollTop=top;
+  if(focus&&$(focus)&&!$(focus).disabled)$(focus).focus({preventScroll:true});
+  renderDownloads.previous=h;
 }
 
 /* ---------- leftovers ---------- */
 var LO={items:[],blocked:null,loaded:false};
 function loadLeftovers(){
-  return api('leftovers').then(function(r){LO=r;LO.loaded=true;renderLeftovers();}).catch(function(e){$('lo-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+  return api('leftovers').then(function(r){LO=r;LO.loaded=true;renderLeftovers();}).catch(function(e){loNotice(e.message);});
 }
+function loNotice(message){$('lo-note-text').textContent=message;showNotice($('lo-note'),message||null);}
 function loMsg(r){return r.message+(r.skipped&&r.skipped.length?'; skipped: '+r.skipped.join(', '):'')+(r.failed&&r.failed.length?'; failed: '+r.failed.join(', '):'');}
 function renderLeftovers(){
   var h='',n=LO.items.length;
   $('lo-sum').textContent=n?(n+' item(s), '+bytes(LO.total_bytes)+' on disk'):'';
   $('lo-all').disabled=!n;
-  $('lo-note').textContent=LO.blocked?('Deleting is blocked: '+LO.blocked):(LO.blobs_dir_found===false?'No blobs folder found in the models directory.':'');
+  loNotice(LO.blocked?('Deleting is blocked: '+LO.blocked):(LO.blobs_dir_found===false?'No blobs folder found in the models directory.':''));
   tsOrder('lo',LO.items||[]).forEach(function(o){var it=o.r;
     h+='<tr><td>'+(it.model?esc(it.models.join(', ')):'<span class="mu">unknown (not from this panel)</span>')+'</td><td title="'+esc(it.digest)+'">'+esc(it.short)+'</td><td><span class="cap">'+it.kind+'</span></td><td>'+bytes(it.size)+'</td><td>'+esc(it.mtime)+'</td><td>'
      +(it.kind==='partial'?'<button '+(it.resumable?'':'disabled title="Unknown model name: type it under Download to resume" ')+'onclick="loResume(\''+it.id+'\')">Resume</button> ':'')
@@ -471,7 +695,8 @@ function loDeleteAll(){
 }
 
 /* ---------- marketplace ---------- */
-var MK={lib:[],items:[],loaded:false,mode:'lib',caps:{},rankNew:{},inst:{},st:{sort:'popular',dir:'asc',q:'',caps:[],bk:[],fit:false,inst:'all'}};
+var mkSeq=0,tagSeq=0,selectedModel='';
+var MK={lib:[],items:[],loaded:false,mode:'lib',request:null,libraryNote:'',rankNew:new Map(),inst:new Set(),st:{sort:'popular',dir:'asc',q:'',caps:[],bk:[],fit:false,inst:'all',intent:''}};
 var MK_DEF_DIR={popular:'asc',newest:'asc',name:'asc',pulls:'desc',updated:'asc',small:'asc',large:'desc'};
 function mkParams(sz){var m=/^e?(?:(\d+)x)?(\d+(?:\.\d+)?)([bm])$/i.exec(String(sz).trim());if(!m)return null;var v=parseFloat(m[2])*(m[1]?parseInt(m[1],10):1);return m[3].toLowerCase()==='m'?v/1000:v;}
 function mkEstGb(p){return p*0.6+1.5;}
@@ -480,7 +705,7 @@ function mkNum(s){var m=/^\s*([\d.,]+)\s*([KMBkmb]?)/.exec(String(s||''));if(!m)
 function mkAge(t){t=String(t||'').toLowerCase().replace('updated','').trim();if(/yesterday/.test(t))return 1;if(/today|just now|moment/.test(t))return 0;var d=Date.parse(t.replace(/^[^a-z0-9]+/,''));if(/[a-z]+\s+\d{1,2},\s*\d{4}/.test(t)&&!isNaN(d))return Math.max(0,(Date.now()-d)/86400000);
   var m=/(\d+|an?|last)\s*(second|minute|hour|day|week|month|year)/.exec(t);if(!m)return null;var n=/^\d+$/.test(m[1])?parseInt(m[1],10):1;return n*{second:1/86400,minute:1/1440,hour:1/24,day:1,week:7,month:30,year:365}[m[2]];}
 function mkVramGib(){var g=ST&&ST.gpu;if(!g||!g.available||!g.gpus||!g.gpus.length)return null;var t=0;g.gpus.forEach(function(x){t=Math.max(t,x.mem_total_mib||0);});return t?t/1024:null;}
-function mkNote(html){$('mk-note').innerHTML=html;}
+function mkNote(html){$('mk-note').innerHTML=html;showNotice($('mk-notice'),html||null);}
 function mkLink(r){return ' - <a href="'+esc(r.url)+'" target="_blank" rel="noopener">open on ollama.com</a>';}
 function mkErr(r){return '<span style="color:var(--er)">'+esc(r.message)+'</span> <a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open in browser</a>';}
 function mkSave(){try{localStorage.setItem('ollama_panel_mk',JSON.stringify(MK.st));}catch(e){}}
@@ -489,49 +714,76 @@ function mkRestore(){try{var j=JSON.parse(localStorage.getItem('ollama_panel_mk'
 function mkUI(){
   $('mk-q').value=MK.st.q;$('mk-sort').value=MK.st.sort;$('mk-fit').checked=!!MK.st.fit;$('mk-inst').value=MK.st.inst;
   $('mk-dir').textContent=MK.st.dir==='asc'?'asc':'desc';mkHdrMark();
-  Array.prototype.forEach.call(document.querySelectorAll('#mk-bk [data-b]'),function(e){e.classList.toggle('on',MK.st.bk.indexOf(e.dataset.b)>=0);});
-  Array.prototype.forEach.call(document.querySelectorAll('#mk-chips [data-c]'),function(e){e.classList.toggle('on',MK.st.caps.indexOf(e.dataset.c)>=0);});
+  Array.prototype.forEach.call(document.querySelectorAll('#mk-bk [data-b]'),function(e){e.classList.toggle('on',MK.st.bk.indexOf(e.dataset.b)>=0);e.setAttribute('aria-pressed',MK.st.bk.indexOf(e.dataset.b)>=0);});
+  Array.prototype.forEach.call(document.querySelectorAll('#mk-chips [data-c]'),function(e){e.classList.toggle('on',MK.st.caps.indexOf(e.dataset.c)>=0);e.setAttribute('aria-pressed',MK.st.caps.indexOf(e.dataset.c)>=0);});
+  document.querySelectorAll('[data-intent]').forEach(function(e){e.setAttribute('aria-pressed',e.dataset.intent===MK.st.intent);});
+}
+function syncMarketplaceModels(){
+  MK.inst=new Set(MODELS.map(function(m){return pullKey(m.name).split(':')[0];}));
+  MK.items.forEach(function(it){
+    var installed=MK.inst.has(it.m.name.toLowerCase());
+    if(installed===it.inst)return;
+    it.inst=installed;
+    var badge=it.row.querySelector('.installed-mark');
+    if(badge)badge.remove();
+    if(installed)it.row.querySelector('.model-select').insertAdjacentHTML('afterend',' <span class="badge b-fits installed-mark">Installed</span>');
+  });
+  if(MK.loaded||MK.mode==='search')mkFilter();
+  if(TAGS.length)renderTags();
 }
 function mkRender(list){
   var h=[];
   list.forEach(function(m){
-    h.push('<tr><td class="wrap"><a href="#" onclick="mkTags(\''+esc(m.name)+'\');return false"><b>'+esc(m.name)+'</b></a><div class="small mu" style="max-width:340px">'+esc(m.description)+'</div></td><td class="wrap">'+m.capabilities.map(function(c){return '<span class="cap">'+esc(c)+'</span>';}).join('')+'</td><td>'+esc(m.pulls||'-')+'</td><td class="wrap">'+esc(m.sizes.join(', ')||'-')+'</td><td class="wrap">'+esc((m.updated||'-').replace('Updated ',''))+'</td></tr>');
+    h.push('<tr class="'+(m.name===selectedModel?'selected':'')+'"><td class="wrap"><button class="model-select" data-model="'+esc(m.name)+'" aria-controls="tg-body" aria-pressed="'+(m.name===selectedModel)+'">'+esc(m.name)+'</button>'+(MK.inst.has(m.name.toLowerCase())?' <span class="badge b-fits installed-mark">Installed</span>':'')+'<div class="small mu" style="max-width:340px">'+esc(m.description)+'</div></td><td class="wrap">'+m.capabilities.map(function(c){return '<span class="cap">'+esc(c)+'</span>';}).join('')+'</td><td>'+esc(m.pulls||'-')+'</td><td class="wrap">'+esc(m.sizes.join(', ')||'-')+'</td><td class="wrap">'+esc((m.updated||'-').replace('Updated ',''))+'</td></tr>');
   });
-  $('mk-body').innerHTML=h.join('')||'<tr><td colspan="5" class="mu">No results.</td></tr>';
+  $('mk-body').innerHTML=h.join('');
   var rows=$('mk-body').children;
   MK.items=list.map(function(m,i){
     var ps=m.sizes.map(mkParams).filter(function(x){return x!=null;});
     var base=m.name.split(':')[0].toLowerCase();
     return {m:m,row:rows[i],idx:i,txt:(m.name+' '+m.description).toLowerCase(),caps:m.capabilities,ps:ps,
       bks:ps.map(mkBucket),min:ps.length?Math.min.apply(null,ps):null,pulls:mkNum(m.pulls),age:mkAge(m.updated),
-      rnew:(MK.mode==='lib'&&MK.rankNew[m.name]!=null)?MK.rankNew[m.name]:i,inst:!!MK.inst[base]};
+      inst:MK.inst.has(base)};
   });
-  var cc={};list.forEach(function(m){m.capabilities.forEach(function(c){cc[c]=(cc[c]||0)+1;});});
-  MK.caps=cc;
-  var ch='';Object.keys(cc).sort(function(a,b){return cc[b]-cc[a];}).forEach(function(c){ch+='<span class="cap chip" data-c="'+esc(c)+'" onclick="mkChip(this.dataset.c)">'+esc(c)+' ('+cc[c]+')</span>';});
+  var cc=Object.create(null);list.forEach(function(m){m.capabilities.forEach(function(c){cc[c]=(cc[c]||0)+1;});});
+  var ch='';Object.keys(cc).sort(function(a,b){return cc[b]-cc[a];}).forEach(function(c){ch+='<button type="button" class="cap chip" data-c="'+esc(c)+'">'+esc(c)+' ('+cc[c]+')</button>';});
   $('mk-chips').innerHTML=ch;
   mkUI();
 }
 function mkChip(c){var a=MK.st.caps,i=a.indexOf(c);if(i>=0)a.splice(i,1);else a.push(c);mkUI();mkFilter();}
 function mkBk(b){var a=MK.st.bk,i=a.indexOf(b);if(i>=0)a.splice(i,1);else a.push(b);mkUI();mkFilter();}
+function mkIntent(intent){
+  MK.st.intent=MK.st.intent===intent?'':intent;
+  MK.st.q='';MK.st.caps=[];MK.st.bk=[];MK.st.fit=false;MK.st.inst='all';
+  mkUI();mkInput();
+}
+function matchesIntent(it,intent){
+  if(intent==='vision')return it.caps.includes('vision');
+  if(intent==='coding')return /\b(?:code|coding|coder|programming|software development)\b/.test(it.txt);
+  if(intent==='chat')return !it.caps.includes('embedding')&&it.ps.some(function(p){return p>=0.5&&p<=9;});
+  return true;
+}
 function mkFilter(){
   var st=MK.st;st.q=$('mk-q').value.trim();st.fit=$('mk-fit').checked;st.inst=$('mk-inst').value;
   var q=st.q.toLowerCase(),vram=mkVramGib(),fit=st.fit&&!!vram,n=0;
+  MK.vram=vram;
   $('mk-fit').disabled=!vram;$('mk-fit-note').textContent=vram?'('+vram.toFixed(0)+' GiB)':'(no GPU info)';
   MK.items.forEach(function(it){
     var ok=(!q||MK.mode==='search'||it.txt.indexOf(q)>=0)
+      &&matchesIntent(it,st.intent)
       &&st.caps.every(function(c){return it.caps.indexOf(c)>=0;})
       &&(!st.bk.length||it.bks.some(function(b){return st.bk.indexOf(b)>=0;}))
       &&(!fit||it.ps.some(function(p){return mkEstGb(p)<=0.9*vram;}))
       &&(st.inst==='all'||(st.inst==='yes')===it.inst);
     var d=ok?'':'none';if(it.row.style.display!==d)it.row.style.display=d;if(ok)n++;
   });
-  $('mk-count').textContent=MK.items.length+' models (showing '+n+')';
+  $('mk-count').textContent=MK.loaded||MK.mode==='search'?n+' of '+MK.items.length+' models':'';
+  $('mk-empty').hidden=n>0||(!MK.loaded&&MK.mode!=='search');
   mkSave();return n;
 }
 function mkSort(){
   var s=MK.st.sort,sg=MK.st.dir==='asc'?1:-1;
-  var key={popular:function(i){return i.idx;},newest:function(i){return i.rnew;},name:function(i){return i.m.name.toLowerCase();},
+  var key={popular:function(i){return i.idx;},newest:function(i){return MK.mode==='lib'&&MK.rankNew.size?MK.rankNew.get(i.m.name):i.age;},name:function(i){return i.m.name.toLowerCase();},
     pulls:function(i){return i.pulls;},updated:function(i){return i.age;},small:function(i){return i.min;},large:function(i){return i.min;}}[s];
   var arr=MK.items.slice().sort(function(a,b){
     var x=key(a),y=key(b);
@@ -542,55 +794,115 @@ function mkSort(){
 }
 function mkSortChange(){MK.st.sort=$('mk-sort').value;MK.st.dir=MK_DEF_DIR[MK.st.sort];mkUI();mkSort();mkSave();}
 function mkDirToggle(){MK.st.dir=MK.st.dir==='asc'?'desc':'asc';mkUI();mkSort();mkSave();}
-function mkClear(){var s=MK.st;s.q='';s.caps=[];s.bk=[];s.fit=false;s.inst='all';mkUI();if(MK.mode==='search'&&MK.loaded){MK.mode='lib';mkRender(MK.lib);mkNote('');}mkFilter();}
-function mkLoad(){
-  mkRestore();mkUI();mkNote('loading library...');
-  var pop=api('library?sort=popular'),nw=api('library?sort=newest').catch(function(){return null;}),loc=api('models').catch(function(){return null;});
-  Promise.all([pop,nw,loc]).then(function(a){
-    var r=a[0];
-    if(a[1]&&a[1].ok){MK.rankNew={};a[1].results.forEach(function(m,i){MK.rankNew[m.name]=i;});}
-    MK.inst={};((a[2]&&a[2].models)||MODELS||[]).forEach(function(m){MK.inst[String(m.name||'').split(':')[0].toLowerCase()]=1;});
+function mkClear(){var s=MK.st;s.q='';s.caps=[];s.bk=[];s.fit=false;s.inst='all';s.intent='';mkUI();mkInput();}
+function mkLoad(refresh){
+  var seq=++mkSeq;MK.request='library';if(!MK.restoreDone){mkRestore();MK.restoreDone=true;}mkUI();mkNote('Loading the Ollama library…');
+  var suffix=refresh?'&refresh=1':'';
+  api('library?sort=newest'+suffix).then(function(r){
+    if(!r.ok)return;
+    MK.rankNew=new Map(r.results.map(function(m,i){return [m.name,i];}));
+    if(MK.mode==='lib'&&MK.st.sort==='newest')mkSort();
+  }).catch(function(){});
+  return api('library?sort=popular'+suffix).then(function(r){
+    if(seq!==mkSeq)return;
+    if(!r.ok){MK.libraryNote=mkErr(r);mkNote(MK.libraryNote);return;}
     MK.lib=r.results;MK.loaded=true;MK.mode='lib';mkRender(MK.lib);mkSort();mkFilter();
-    mkNote((r.cached?'cached':'loaded')+mkLink(r)+(a[1]&&a[1].ok?'':' (newest order unavailable)'));
-  }).catch(function(e){mkNote(esc(e.message));});
+    MK.libraryNote=r.stale?'Showing cached results. '+esc(r.message||'The library could not be refreshed.')+mkLink(r):'';
+    mkNote(MK.libraryNote);
+  }).catch(function(e){if(seq===mkSeq){MK.libraryNote='Could not load the library. '+esc(e.message)+' Use Refresh library to try again.';mkNote(MK.libraryNote);}})
+    .finally(function(){if(seq===mkSeq)MK.request=null;});
 }
 function mkInput(){
-  if(MK.mode==='search'&&MK.loaded){MK.mode='lib';mkRender(MK.lib);mkSort();mkNote('');}
-  if(MK.loaded)mkFilter();
+  if(MK.request==='search'){++mkSeq;MK.request=null;mkNote(MK.libraryNote);}
+  if(MK.mode==='search'){MK.mode='lib';MK.st.q=$('mk-q').value;mkRender(MK.lib);mkSort();mkNote(MK.libraryNote);}
+  mkFilter();
+  if(!MK.loaded&&!MK.request&&!MK.libraryNote)mkLoad();
 }
 function mkEnter(){
-  if(!MK.loaded){mkSearch();return;}
-  if(mkFilter()===0&&$('mk-q').value.trim())mkSearch();
+  if($('mk-q').value.trim())mkSearch();
 }
 function mkSearch(){
-  var q=$('mk-q').value.trim();mkNote('searching...');
+  var q=$('mk-q').value.trim();if(!q){mkLoad();return;}
+  var seq=++mkSeq;MK.request='search';mkNote('Searching ollama.com…');
   api('search?q='+encodeURIComponent(q)).then(function(r){
+    if(seq!==mkSeq)return;
     if(!r.ok){mkNote(mkErr(r));return;}
     MK.mode='search';mkRender(r.results);mkSort();mkFilter();
-    mkNote('server search for "'+esc(q)+'"'+(r.cached?' (cached)':'')+mkLink(r));
-  }).catch(function(e){mkNote(esc(e.message));});
+    mkNote((r.stale?'Showing saved results. '+esc(r.message||'')+' ':'')+'Search results for "'+esc(q)+'"'+(r.cached?' (cached)':'')+mkLink(r));
+  }).catch(function(e){if(seq===mkSeq)mkNote('Search failed. '+esc(e.message)+' Try again.');})
+    .finally(function(){if(seq===mkSeq)MK.request=null;});
 }
-function mkTags(name){
-  $('mk-tag-title').textContent='Tags: '+name;TAGS=[];$('tg-body').innerHTML='<tr><td colspan="6" class="mu">loading...</td></tr>';
+function mkTags(name,moveFocus){
+  var seq=++tagSeq;selectedModel=name;
+  $('mk-body').querySelectorAll('[data-model]').forEach(function(button){var current=button.dataset.model===name;button.closest('tr').classList.toggle('selected',current);button.setAttribute('aria-pressed',current);});
+  $('mk-tag-title').textContent='Versions of '+name;TAGS=[];renderStorage();
+  $('mk-tag-link').hidden=true;showNotice($('mk-tag-alert'),null);
+  $('tg-body').innerHTML='<tr><td colspan="6" class="mu">Loading versions…</td></tr>';
+  if(moveFocus&&window.matchMedia('(max-width:1050px)').matches)$('mk-tag-title').focus();
   api('tags?name='+encodeURIComponent(name)).then(function(r){
-    var l=$('mk-tag-link');l.href=r.url;l.textContent='open on ollama.com';
-    if(!r.ok){$('tg-body').innerHTML='<tr><td colspan="6" class="wrap" style="color:var(--er)">'+esc(r.message)+' <a href="'+esc(r.url)+'" target="_blank" rel="noopener">Open in browser</a></td></tr>';return;}
+    if(seq!==tagSeq)return;
+    var l=$('mk-tag-link');l.href=r.url;l.hidden=false;
+    if(!r.ok){mkTagError(name,r.message);return;}
     TAGS=r.tags||[];renderTags();
-  }).catch(function(e){$('tg-body').innerHTML='<tr><td colspan="6" class="mu">'+esc(e.message)+'</td></tr>';});
+    if(r.stale){var note='Showing cached versions. '+(r.message||'Could not refresh.');$('mk-tag-note').textContent=note;showNotice($('mk-tag-alert'),note);}
+  }).catch(function(e){if(seq===tagSeq)mkTagError(name,e.message);});
+}
+function mkTagError(name,message){
+  $('mk-tag-note').textContent='Could not load versions. '+message;
+  showNotice($('mk-tag-alert'),message);
+  $('tg-body').innerHTML='<tr><td colspan="6" class="wrap"><button data-retry-tags="'+esc(name)+'">Retry loading versions</button></td></tr>';
 }
 var TAGS=[];
+function renderStorage(){
+  var el=$('mk-storage');el.hidden=!TAGS.length||diskFree==null;
+  el.textContent=diskFree==null?'':bytes(diskFree)+' free on model storage. Published sizes are approximate and shared files can reduce the download.';
+  $('tg-body').querySelectorAll('[data-disk-size]').forEach(function(note){showNotice(note,diskFree!=null&&Number(note.dataset.diskSize)>diskFree?'low-disk':null);});
+}
+function renderTagPressure(){
+  var g=ST&&ST.gpu,spare=null;
+  if(g&&g.available&&g.gpus&&g.gpus.length){
+    spare=Math.max.apply(null,g.gpus.map(function(gpu){return (gpu.mem_total_mib-gpu.mem_used_mib)/1024;}));
+  }
+  $('tg-body').querySelectorAll('[data-gpu-need]').forEach(function(note){showNotice(note,spare!=null&&Number(note.dataset.gpuNeed)>spare?'low-vram':null);});
+}
+function versionWarning(tag,kind,attribute,amount,message){
+  return '<span class="fit-note fit-warning notice" data-notice-id="'+kind+'-'+esc(tag.name)+'" '+attribute+'="'+esc(amount)+'" hidden><span class="notice-text">'+message+'</span><button type="button" class="notice-dismiss" data-dismiss-notice aria-label="Dismiss '+kind+' warning for '+esc(tag.name)+'">×</button></span>';
+}
+function versionFit(tag){
+  if(tag.is_cloud)return '—';
+  if(ST&&ST.ollama&&ST.ollama.local===false)return '<span class="mu">Remote GPU</span>';
+  var f=tag.fits||{};
+  var labels={fits:'Fits total VRAM',tight:'Tight on total VRAM',spills:'May use CPU',unknown:'GPU fit unknown'};
+  var level=labels[f.level]?f.level:'unknown';
+  var note=f.need_gib?'<span class="fit-note">~'+esc(f.need_gib)+' GiB · 8K</span>'+versionWarning(tag,'GPU','data-gpu-need',f.need_gib,'Low free VRAM'):'';
+  return '<span class="badge b-'+level+'">'+labels[level]+'</span>'+note;
+}
 function renderTags(){
-    var h='';tsOrder('tg',TAGS).forEach(function(o){var t=o.r;
-      h+='<tr><td>'+esc(t.name)+'</td><td>'+esc(t.size||'-')+'</td><td>'+esc(t.context||'-')+'</td><td>'+esc(t.input||'-')+'</td><td>'+fitsBadge(t.fits)+'</td><td><button onclick="startPull(\''+esc(t.name)+'\')">Download</button></td></tr>';
+    var h='',focus=$('tg-body').contains(document.activeElement)?document.activeElement.dataset.pull:'';
+    var installed=new Set(MODELS.map(function(m){return pullKey(m.name);}));
+    var selectedPending=TAGS.some(function(t){return t.name===pendingTag;});
+    var connected=isConnected();
+    $('mk-handoff-text').textContent=selectedPending?(connected?'Ollama is connected. You can download '+pendingTag+' when you’re ready.':'Connect Ollama to download '+pendingTag+'.'):'';
+    showNotice($('mk-handoff'),selectedPending?pendingTag+':'+connected:null);
+    tsOrder('tg',TAGS).forEach(function(o){var t=o.r;
+      var cloud=t.is_cloud,local=installed.has(pullKey(t.name)),queued=inQueue(t.name);
+      var action=cloud?'<a href="'+esc($('mk-tag-link').href)+'" target="_blank" rel="noopener">Details ↗</a>':
+        queued?'<button onclick="showTab(\'dl\')">View queue</button>':
+        local?'<button data-open-model="'+esc(t.name)+'">Open model</button>':
+        !isConnected()?'<button data-pull="'+esc(t.name)+'">Connect Ollama</button>':
+        '<button class="pri" data-pull="'+esc(t.name)+'" aria-label="Download '+esc(t.name)+'">Download</button>';
+      var diskWarning=!cloud&&!local&&t.size_bytes?versionWarning(t,'disk','data-disk-size',t.size_bytes,'May need more disk space'):'';
+      h+='<tr role="row" class="'+(t.name===pendingTag?'selected-version':'')+'"><td role="cell">'+esc(t.name)+' '+(cloud?'<span class="badge b-busy">Cloud</span>':'')+(local?' <span class="badge b-fits">Installed</span>':'')+'</td><td role="cell" data-label="File size">'+esc(t.size||(cloud?'Cloud':'—'))+diskWarning+'</td><td role="cell" data-label="Context">'+esc(t.context||'—')+'</td><td role="cell" data-label="Input">'+esc(t.input||'—')+'</td><td role="cell" data-label="GPU fit">'+versionFit(t)+'</td><td role="cell">'+action+'</td></tr>';
     });
-    setBody('tg-body',h);
+    setBody('tg-body',h||'<tr><td colspan="6" class="mu">No versions found. Try another model or refresh.</td></tr>');
+    renderStorage();renderTagPressure();
+    if(focus)$('tg-body').querySelectorAll('[data-pull]').forEach(function(b){if(b.dataset.pull===focus)b.focus({preventScroll:true});});
 }
 
 /* ---------- presets ---------- */
 function fillSelects(){
   var opts=MODELS.map(function(m){return '<option>'+esc(m.name)+'</option>';}).join('');
   ['pr-base','ch-a','ch-b','us-m'].forEach(function(id){var e=$(id),v=e.value;e.innerHTML=opts;if(v)e.value=v;});
-  if(!MODELS.length&&$('s-chat').className.indexOf('on')>=0||!MODELS.length&&$('s-use').className.indexOf('on')>=0)loadModels();
   renderUsage();
 }
 function loadPresets(){
@@ -611,14 +923,14 @@ function delPreset(n){if(!confirm('Delete preset '+n+' (removes the derived mode
   post('preset_delete',{name:n}).then(function(){toast('deleted');loadPresets();loadModels();}).catch(function(e){toast(e.message,1);});}
 
 /* ---------- chat / compare ---------- */
-function chMode(){var c=$('ch-cmp').checked;$('ch-colb').style.display=c?'block':'none';$('ch-warn').style.display=c?'block':'none';}
+function chMode(){var c=$('ch-cmp').checked;$('ch-colb').style.display=c?'block':'none';showNotice($('ch-warn'),c?'compare':null);}
 function chStop(){if(ctrl)ctrl.abort();}
 function runChat(model,outEl,statEl){
   outEl.textContent='';statEl.textContent='waiting for model ...';
   var msgs=[],sys=$('ch-sys').value.trim();if(sys)msgs.push({role:'system',content:sys});msgs.push({role:'user',content:$('ch-p').value});
   ctrl=new AbortController();var final=null,t0=Date.now(),first=null;
   return fetch('/api/panel/chat',{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify({model:model,messages:msgs}),signal:ctrl.signal}).then(function(r){
-    if(!r.ok)return r.json().then(function(j){throw new Error(j.error||('HTTP '+r.status));});
+    if(!r.ok)return r.json().then(function(j){throw new Error(j.message||j.error||('HTTP '+r.status));});
     var rd=r.body.getReader(),dec=new TextDecoder(),buf='',txt='',th='';
     function render(){outEl.innerHTML=(th?'<span class="think">'+esc(th)+'</span>\n':'')+esc(txt);outEl.scrollTop=outEl.scrollHeight;}
     function pump(){return rd.read().then(function(x){
@@ -635,7 +947,7 @@ function runChat(model,outEl,statEl){
       return {tps:tps};
     }
     statEl.textContent='(no timing info returned)';return {};
-  }).catch(function(e){statEl.textContent=e.name==='AbortError'?'stopped':('error: '+e.message);throw e;});
+  }).catch(function(e){statEl.textContent=e.name==='AbortError'?'Stopped.':'Chat ended.';if(e.name!=='AbortError')toast(e.message,1);throw e;});
 }
 function chatGo(){
   var cmp=$('ch-cmp').checked,a=$('ch-a').value,b=$('ch-b').value;
@@ -668,7 +980,7 @@ function renderUsage(){
 }
 
 /* ---------- schedules ---------- */
-function loadSched(){api('schedules').then(function(r){SCHED=r.schedules;renderSched();});}
+function loadSched(){api('schedules').then(function(r){SCHED=r.schedules;renderSched();}).catch(function(e){toast(e.message,1);});}
 function renderSched(){var h='';tsOrder('sc',SCHED).forEach(function(o){var s=o.r,i=o.i;
   h+='<tr><td><input value="'+esc(s.name)+'" onchange="SCHED['+i+'].name=this.value"></td><td><input size="4" value="'+s.minute+'" onchange="SCHED['+i+'].minute=this.value"></td><td><input size="4" value="'+s.window_min+'" onchange="SCHED['+i+'].window_min=this.value"></td><td><button class="dan" onclick="SCHED.splice('+i+',1);renderSched()">Remove</button></td></tr>';});
   setBody('sc-body',h||'<tr><td colspan="4" class="mu">No schedules.</td></tr>');}
@@ -708,6 +1020,19 @@ function mkHdrClick(ci){
 }
 tsBuildHead('mk-body',MK_COLS.map(function(c){return !!c;}),mkHdrClick);mkHdrMark();
 
+document.addEventListener('click',function(e){
+  var close=e.target.closest('[data-dismiss-notice]');
+  if(close){var notice=close.closest('[data-notice-key]');if(notice)dismissNotice(notice);return;}
+  var b=e.target.closest('[data-model],[data-c],[data-pull],[data-retry-tags],[data-intent],[data-open-model]');
+  if(!b)return;
+  if(b.dataset.model)mkTags(b.dataset.model,true);
+  else if(b.dataset.c)mkChip(b.dataset.c);
+  else if(b.dataset.pull)startPull(b.dataset.pull);
+  else if(b.dataset.retryTags)mkTags(b.dataset.retryTags);
+  else if(b.dataset.intent)mkIntent(b.dataset.intent);
+  else if(b.dataset.openModel)openInstalledModel(b.dataset.openModel);
+});
+window.addEventListener('hashchange',function(){var k=location.hash.slice(1);if(k!==activeTab)showTab(k);});
 initTabs();poll();loadModels();
 setInterval(poll,3000);
 </script>

@@ -8,7 +8,7 @@ stay out of the way of other apps that use the GPU on a schedule.
 ![No dependencies](https://img.shields.io/badge/dependencies-none-success)
 ![Local only](https://img.shields.io/badge/binds-127.0.0.1-informational)
 
-- **One file, no installs.** Python standard library only: no pip, no CDN, no API keys.
+- **No extra packages.** The panel uses the Python standard library and serves its interface locally.
 - **Local only.** Listens on `127.0.0.1`, with DNS-rebinding and cross-site request guards.
 - **Downloads that survive.** A saved queue, automatic retries and resume after a restart.
 
@@ -16,7 +16,7 @@ stay out of the way of other apps that use the GPU on a schedule.
 
 ## Quick start
 
-You need Python 3.12 or later and a running Ollama server (default `http://127.0.0.1:11434`).
+You need Python 3.12 or later. The panel opens even when Ollama is missing or stopped.
 
 ```bash
 python localllm_panel.py
@@ -24,15 +24,20 @@ python localllm_panel.py
 
 The panel opens at <http://127.0.0.1:8788/>. On Windows you can also double-click `run_panel.bat`.
 
-If Ollama isn't running, the page asks whether to start it, and the red banner keeps a
-**Start Ollama** button. The panel starts it the way the Start menu does (the Ollama tray app on
-Windows, otherwise `ollama serve`). Ollama runs separately from the panel, so it keeps running
-after you close the panel. This only works when Ollama is on the same PC.
+The panel checks for Ollama at `http://127.0.0.1:11434` by default. If it detects an installed copy
+on this PC, use **Start Ollama**. On Windows, **Install Ollama** asks for confirmation, downloads the
+official Windows installer, verifies the Ollama Inc. signature and opens the installer for you to
+finish setup. The installer alone is about 2 GB. On macOS and Linux, use the official installation
+guide. The panel rechecks the connection periodically and keeps your selected Marketplace model so
+you can return to it after setup. You choose when to start a model download.
+
+For an existing server at a different address, use **Edit connection**. The panel verifies the
+endpoint before saving it for future launches. To report a setup problem, use **Copy diagnostics**.
 
 | Option | Default | What it does |
 | --- | --- | --- |
 | `--port N` | `8788` | Port the panel listens on |
-| `--ollama URL` | `http://127.0.0.1:11434` | Ollama server to manage |
+| `--ollama URL` | Saved address or `http://127.0.0.1:11434` | Ollama server to manage, overriding the saved address on launch |
 | `--no-browser` | off | Don't open a browser tab on start |
 | `--models-dir DIR` | `OLLAMA_MODELS` or `~/.ollama/models` | Ollama models folder |
 | `--data-dir DIR` | `./data` | Where the panel keeps its own state |
@@ -41,22 +46,27 @@ after you close the panel. This only works when Ollama is on the same PC.
 
 ## What's inside
 
-The **header** shows the Ollama version and whether it's reachable (with a red banner and Retry
-when it's down), the models folder, GPU memory, use and temperature (from `nvidia-smi`), and the
-disk space used by models and still free. Below it, **Running now** lists the loaded models with
+The **header** shows the Ollama connection, version, GPU memory, use and temperature (from
+`nvidia-smi`), and model storage. Expand **Connection details** to find the model directory.
+Under **Models**, **Running now** lists the loaded models with
 their size, the share on GPU versus CPU, the context length, a countdown to unload, and an Unload
 button. Status refreshes every 3 seconds.
 
 | Tab | What it's for |
 | --- | --- |
 | **Models** | Installed models with family, parameter count, quantization, size, context length, a *fits GPU* badge and a live **Loaded / Not loaded** status. One button loads or unloads a model, whichever applies. Also Re-pull, Details and Delete (type the name to confirm). |
-| **Download** | A queue that runs one download at a time, with progress, speed, ETA and Cancel. Cancel never deletes anything: the downloaded part stays under **Leftovers** so you can resume or delete it. |
-| **Marketplace** | The whole ollama.com library (about 280 models). Sort it and filter by text, capability, size range, installed or not, and *fits my GPU*. Click a model to see its tags and download one. |
+| **Downloads** | Follow active pulls and retry delays, resume or retry from recent history across restarts, and open a completed model. Enter a model and tag directly or manage partial files under **Leftovers and disk cleanup**. |
+| **Marketplace** | Start with Everyday chat, Coding or Vision, or search and refine the Ollama library. Compare published sizes and estimated GPU fit alongside free disk space. Cloud versions link to Ollama for details. |
 | **Presets** | Make a derived model (`num_ctx`, `temperature`, `top_p`, `num_predict`, system prompt) so an app only has to call the preset name. |
 | **Chat / Compare** | Stream an answer and see tokens/s, prompt tokens and load time. Compare runs model A, then model B, never at the same time. Nothing is stored. |
 | **Usage notes** | Ready-to-copy snippets for any model or preset: curl, Python (`urllib` and `requests`) and the OpenAI-compatible `/v1` API. |
-| **Schedules** | Apps that use the GPU at a set minute every hour (default: MyApp at :05, ±10 min). Inside that window an amber banner appears, and loading, chatting or pulling asks you to confirm first. |
+| **Schedules** | Start with an empty list and add recurring GPU windows for apps on your device. During a window, you can dismiss its banner. Loading, chatting, and pulling still ask you to confirm first. |
 | **Activity** | The last 100 panel actions. |
+
+Schedules are saved in `data/schedules.json` in the panel's local data directory. Use `--data-dir`
+to choose a different directory on the running machine. Release archives exclude this file.
+Dismiss alerts with their **×** button. A polling refresh keeps the current alert dismissed.
+Use **Show Ollama setup** in the header to reopen the connection panel.
 
 Every table sorts when you click a column header: ascending, descending, then back to the
 default order. Sorting compares real values such as sizes, dates and durations, and your choice
@@ -73,8 +83,10 @@ The estimate is the model's weights plus 1.5 GiB (about 8k context), compared wi
 | 🔴 spills to CPU | over 100% of VRAM |
 
 It is only an estimate: a bigger `num_ctx`, vision, or other loaded models change the real number.
-The Marketplace has parameter counts rather than file sizes, so it estimates the size as
-`params_billion × 0.6 + 1.5` GB (Q4 weights plus context).
+The Marketplace filters model families using their published parameter counts and a rough estimate
+of `params_billion × 0.6 + 1.5` GiB for Q4 weights plus context. Version badges compare the upper end
+of a published size range with total VRAM and flag when the model may need memory currently in use.
+If GPU memory is unavailable, the panel shows an unknown fit.
 
 ---
 
@@ -83,8 +95,9 @@ The Marketplace has parameter counts rather than file sizes, so it estimates the
 A pull is an HTTP stream from the panel to Ollama, so Ollama stops the pull if the panel stops.
 The panel handles that in four ways:
 
-- **Saved queue.** Queued and running downloads are saved in `data/downloads.json`. When the panel
-  starts again it queues them back, and Ollama continues from the part already on disk.
+- **Saved queue and history.** Queued and running downloads are saved in `data/downloads.json`. When
+  the panel starts again it queues them back, and Ollama continues from the part already on disk.
+  Up to 20 recent completed, failed or cancelled downloads remain visible for reopening or retrying.
 - **Retries.** A dropped connection, a stream that ends early, an unreachable Ollama or an Ollama
   download error is retried after 15, 30, 60, 120 and 240 s. A try that made progress resets the
   count. Errors a retry can't fix, such as an unknown model, a full disk or no permission, are not
@@ -150,12 +163,20 @@ against the source offline, so if a future Ollama renames these files, update `P
 
 ## Marketplace scraping
 
-Ollama has no public search API, so the Marketplace reads the HTML of `ollama.com/search?q=…`,
-`ollama.com/library?sort=popular|newest` and `ollama.com/library/<name>/tags`. The parsers use
-regular expressions written against the site as it looked on 2026-12-16. If ollama.com changes its
-layout, the Marketplace shows "could not parse" with a link to the page, and the rest of the panel
-keeps working. To fix it, update `parse_search` and `parse_tags` in `localllm_panel.py`. You can
-always type a model name directly on the Download tab.
+The Marketplace reads the public HTML for Ollama's search, library and model version pages. It
+caches successful results for 30 minutes in the running panel. If a refresh fails, the last
+available results are labelled as cached and the next request can retry. On a cold start without
+results, the interface shows the error and links to Ollama. You can still enter a model and tag
+directly under **Downloads**. If an Ollama layout change breaks parsing, see `parse_search` and
+`parse_tags` in `localllm_panel.py`.
+
+Run the offline catalog and queue regression tests with `python -m unittest discover -s tests`.
+
+## Build a beta archive
+
+From a source checkout, run `python scripts/build_release.py` to create a versioned ZIP under `output/releases`. On Windows,
+extract the archive and run `run_panel.bat` with Python 3.12 or later installed. The archive contains
+the panel and its documentation. Local model files, queues, and settings are excluded.
 
 ---
 
@@ -169,9 +190,10 @@ data/               Local state, git-ignored:
   presets.json        presets made in the panel
   schedules.json      app GPU schedules
   settings.json       panel settings (default keep_alive)
+  connection.json     Ollama address saved through Edit connection
   activity.jsonl      action log
   pulls.json          digests seen per pulled model, for naming leftovers
-  downloads.json      queued and running downloads, restored on start
+  downloads.json      current queue and recent download history
 ```
 
 ---
